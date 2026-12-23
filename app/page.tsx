@@ -136,7 +136,7 @@ export default function LandingPage() {
             {configError || data?.error ? "Registration unavailable. Retrying…"
               : !data ? "Checking registration…"
               : open ? "Enter your team name to join the investigation."
-              : data.config.roundStatus === "waiting" ? "Waiting for the host to select a mystery."
+              : data.config.roundStatus === "waiting" ? "Waiting for the host to add a mystery."
               : "Registration opens when the host resets the lobby."}
           </p>
         </div>

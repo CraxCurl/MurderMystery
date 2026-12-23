@@ -7,9 +7,21 @@ export type Mystery = {
   suspects: Suspect[]; evidence: Clue[]; questions: Question[]; answerKey: Record<string, string>;
 };
 
-export type Releases = Record<string, Record<string, boolean>>;
+export type Releases = Record<string, Record<string, boolean | number>>;
 export function visible(caseId: string, clue: Clue, releases?: Releases) {
-  return releases?.["c_" + caseId]?.["e_" + clue.id] ?? (clue.hidden === false);
+  return Boolean(releases?.["c_" + caseId]?.["e_" + clue.id] ?? (clue.hidden === false));
+}
+
+export function releaseChanges(story: Mystery, clues: Clue[], releases: Releases | undefined, release: boolean, live: boolean) {
+  // Booleans describe starting visibility. Only live transitions carry a notification timestamp.
+  const value = release && live ? Date.now() : release;
+  return Object.fromEntries(clues.filter(e => visible(story.id, e, releases) !== release)
+    .map(e => ["e_" + e.id, value]));
+}
+
+export function releaseTime(caseId: string, clue: Clue, releases?: Releases) {
+  const value = releases?.["c_" + caseId]?.["e_" + clue.id];
+  return typeof value === "number" ? value : undefined;
 }
 
 export function baseScore(correct: number, count: number) {

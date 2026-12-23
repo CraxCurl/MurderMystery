@@ -54,14 +54,20 @@ export default function AdminPage() {
   const handleLogin = (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError("");
+    const key = adminPassword.trim();
     fetch("/api/admin/submissions", {
-      headers: { "x-admin-password": adminPassword },
+      headers: { "x-admin-password": key },
     })
       .then((res) => {
         if (res.ok) {
+          setAdminPassword(key);
           setIsAuthenticated(true);
-        } else {
+        } else if (res.status === 401) {
           setAuthError("Invalid Chief Inspector Access Key.");
+        } else if (res.status === 503) {
+          setAuthError("Host login unavailable. Check ADMIN_PASSWORD in the deployed environment.");
+        } else {
+          setAuthError(`Could not load the roster (HTTP ${res.status}). Check the server and database connection.`);
         }
       })
       .catch(() => setAuthError("Network error authenticating."));
@@ -88,7 +94,7 @@ export default function AdminPage() {
   const config = configData?.config;
   const availableCases: Array<{ id: string; title: string }> = casesData?.cases || [];
 
-  const ready = availableCases.some(c => c.id === casesData?.activeCaseId);
+  const ready = availableCases.length > 0;
   const questionCount = (s: any) => s.breakdown?.totalQuestions && s.isSubmitted
     ? s.breakdown.totalQuestions : casesData?.cases?.find((c: any) => c.id === s.caseId)?.questions.length ?? 0;
   const caseName = (id: string) => availableCases.find(c => c.id === id)?.title || "Unassigned";
@@ -442,7 +448,7 @@ export default function AdminPage() {
                   className="w-full py-3 bg-[#A30B37] hover:bg-[#85082c] text-white border-[3px] border-black text-sm font-black uppercase flex items-center justify-center gap-2 shadow-[3px_3px_0px_#000] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none transition"
                 >
                   <Play className="w-4 h-4" />
-                  {ready ? "START ROUND FOR ALL TEAMS" : "SELECT A CASE TO START"}
+                  {ready ? "START ROUND FOR ALL TEAMS" : "ADD A CASE TO START"}
                 </button>
               )}
 
@@ -628,7 +634,7 @@ export default function AdminPage() {
                               if (!result.success) setReviewError(result.error || "Unable to update assigned case.");
                             }}
                             className="w-full min-w-[150px] border-2 border-black bg-white px-2 py-1 text-[10px] font-bold uppercase text-[#A30B37] outline-none disabled:cursor-not-allowed disabled:bg-[#f5f5f5] disabled:text-[#6b7280]"
-                            title={status === "waiting" && !s.isSubmitted ? "Choose a case for this waiting squad" : "Cases can only be changed before the round starts"}
+                            title={status === "waiting" && !s.isSubmitted ? "Swap cases within this group of waiting squads" : "Cases can only be changed before the round starts"}
                           >
                             {availableCases.map((caseFile) => (
                               <option key={caseFile.id} value={caseFile.id}>{caseFile.title}</option>

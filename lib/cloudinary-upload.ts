@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-export function clueUploadForm(file: Blob, apiKey: string, secret: string, timestamp: number) {
+export function clueUploadForm(file: string, apiKey: string, secret: string, timestamp: number) {
   // Dynamic folders group assets independently of their delivery public IDs.
   const signed = { asset_folder: "aimurdle", timestamp: String(timestamp) };
   const fields = Object.entries(signed).sort(([a], [b]) => a.localeCompare(b));
@@ -9,7 +9,7 @@ export function clueUploadForm(file: Blob, apiKey: string, secret: string, times
 
   const form = new FormData();
   for (const [key, value] of fields) form.append(key, value);
-  form.append("file", file, "clue");
+  form.append("file", file);
   form.append("signature", signature);
   form.append("api_key", apiKey);
   return form;

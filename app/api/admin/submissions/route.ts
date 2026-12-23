@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { connectToDatabase, getInMemoryStore } from "@/lib/mongodb";
 import Submission from "@/models/Submission";
 import { verifyAdminAuth } from "@/lib/admin-auth";
+import { updateLobby } from "@/lib/lobby";
 import { loadCase } from "@/lib/cases";
 import { normalizeAnswer } from "@/lib/mystery";
 
@@ -9,6 +10,9 @@ export const dynamic = "force-dynamic";
 
 export async function GET(request: NextRequest) {
   try {
+    if (!process.env.ADMIN_PASSWORD?.trim()) {
+      return NextResponse.json({ success: false, error: "Host key is not configured." }, { status: 503 });
+    }
     if (!verifyAdminAuth(request)) {
       return NextResponse.json({ success: false, error: "Unauthorized. Invalid Admin Access Key." }, { status: 401 });
     }
@@ -30,7 +34,7 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json({ success: true, submissions: list });
   } catch (error: any) {
-    return NextResponse.json({ success: false, error: error.message || "Failed to fetch submissions." }, { status: 500 });
+    return NextResponse.json({ success: false, error: "Unable to load the roster." }, { status: 500 });
   }
 }
 
@@ -110,7 +114,7 @@ export async function POST(request: NextRequest) {
     const { isConnected } = await connectToDatabase();
     const key = teamName.trim().toLowerCase();
     const submission: any = isConnected
-      ? await Submission.findOne({ teamName: new RegExp(`^${teamName.trim()}$`, "i") })
+      ? await Submission.findOne({ teamName: teamName.trim() }).collation({ locale: "en", strength: 2 })
       : getInMemoryStore().submissions.get(key);
 
     if (!submission) {
@@ -118,21 +122,9 @@ export async function POST(request: NextRequest) {
     }
 
     if (action === "assign_case") {
-      if (!caseId || typeof caseId !== "string") {
-        return NextResponse.json({ success: false, error: "A valid caseId is required." }, { status: 400 });
-      }
-      if (submission.teamStatus !== "waiting" || submission.isSubmitted) {
-        return NextResponse.json({ success: false, error: "A case can only be changed while the squad is waiting for the round to start." }, { status: 409 });
-      }
-      try {
-        await loadCase(caseId);
-      } catch {
-        return NextResponse.json({ success: false, error: "Selected case file does not exist." }, { status: 404 });
-      }
-      submission.caseId = caseId;
-      if (isConnected) await submission.save();
-      else getInMemoryStore().submissions.set(key, submission);
-      return NextResponse.json({ success: true, message: "Assigned case updated." });
+      const result = await updateLobby({ action: "swap", teamName: submission.teamName, caseId });
+      if ("error" in result) return NextResponse.json({ success: false, error: result.error }, { status: 409 });
+      return NextResponse.json(result);
     }
 
     if (action === "answer_review") {

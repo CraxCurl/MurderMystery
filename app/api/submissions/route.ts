@@ -2,9 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { connectToDatabase, getInMemoryStore } from "@/lib/mongodb";
 import Submission from "@/models/Submission";
 import { clearSquadSessionCookie, getSquadSessionFromReq, setSquadSessionCookie } from "@/lib/session";
-import { loadCase, hasCase, publicCase, currentConfig } from "@/lib/cases";
+import { loadCase, publicCase, currentConfig } from "@/lib/cases";
 import { normalizeAnswer as normalizeString, baseScore } from "@/lib/mystery";
-import crypto from "crypto";
+import { updateLobby } from "@/lib/lobby";
 
 export const dynamic = "force-dynamic";
 
@@ -37,7 +37,6 @@ export async function GET(request: NextRequest) {
     const teamToken = searchParams.get("teamToken") || request.headers.get("x-team-token") || session?.teamToken;
     const isPublicLeaderboardRequest = searchParams.get("leaderboard") === "true";
 
-    const leaderboard = await getLeaderboardList();
 
     if (isPublicLeaderboardRequest) {
       const config = await currentConfig();
@@ -47,14 +46,14 @@ export async function GET(request: NextRequest) {
           { status: 409 }
         );
       }
-      return NextResponse.json({ success: true, leaderboard });
+      return NextResponse.json({ success: true, leaderboard: await getLeaderboardList() });
     }
 
     if (!teamName) {
       return NextResponse.json({
         success: false,
         isRemoved: true,
-        leaderboard,
+
         error: "No active squad session found.",
       }, { status: 200 });
     }
@@ -63,12 +62,12 @@ export async function GET(request: NextRequest) {
     const { isConnected } = await connectToDatabase();
 
     if (isConnected) {
-      const submission = await Submission.findOne({ teamName: new RegExp(`^${trimmedTeam}$`, "i") });
+      const submission = await Submission.findOne({ teamName: trimmedTeam }).collation({ locale: "en", strength: 2 });
       if (!submission) {
         const response = NextResponse.json({
           success: false,
           isRemoved: true,
-          leaderboard,
+
           error: "Squad docket not found or reset by host.",
         }, { status: 200 });
         clearSquadSessionCookie(response);
@@ -91,7 +90,8 @@ export async function GET(request: NextRequest) {
         timerDurationMinutes: config.timerDurationMinutes,
         caseData: submission.teamStatus === "waiting" ? { title: caseData.title } : publicCase(caseData, config.releases),
         answerKey,
-        leaderboard,
+        leaderboard: config.roundStatus === "ended" ? await getLeaderboardList() : [],
+
         serverTime: new Date().toISOString(),
       });
     }
@@ -103,7 +103,7 @@ export async function GET(request: NextRequest) {
       const response = NextResponse.json({
         success: false,
         isRemoved: true,
-        leaderboard,
+
         error: "Squad docket not found or reset by host.",
       }, { status: 200 });
       clearSquadSessionCookie(response);
@@ -125,11 +125,11 @@ export async function GET(request: NextRequest) {
       timerDurationMinutes: cfg.timerDurationMinutes || 15,
       caseData: submission.teamStatus === "waiting" ? { title: caseData.title } : publicCase(caseData, cfg.releases),
       answerKey,
-      leaderboard,
+      leaderboard: cfg.roundStatus === "ended" ? await getLeaderboardList() : [],
       serverTime: new Date().toISOString(),
     });
   } catch (error: any) {
-    return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+    return NextResponse.json({ success: false, error: "Unable to load team status." }, { status: 500 });
   }
 }
 
@@ -151,144 +151,25 @@ export async function POST(request: NextRequest) {
 
     // ── JOIN ──────────────────────────────────────────────────────────────
     if (action === "join") {
+      const existing = isConnected
+        ? await Submission.findOne({ teamName: trimmedTeam }).collation({ locale: "en", strength: 2 })
+        : getInMemoryStore().submissions.get(trimmedTeam.toLowerCase());
+      if (existing && existing.teamToken !== teamToken)
+        return NextResponse.json({ success: false, error: "Team name already taken." }, { status: 409 });
 
-
-      if (isConnected) {
-        const existing = await Submission.findOne({ teamName: new RegExp(`^${trimmedTeam}$`, "i") });
-
-        if (existing) {
-          if (teamToken && existing.teamToken === teamToken) {
-            const config = await currentConfig();
-            const response = NextResponse.json({
-              success: true,
-              message: "Session resumed.",
-              teamToken: existing.teamToken,
-              submission: existing,
-              roundStatus: config.roundStatus,
-              isResume: true,
-            });
-            setSquadSessionCookie(response, {
-              teamName: existing.teamName,
-              teamToken: existing.teamToken,
-              squadBadge: existing.squadBadge || "search",
-              caseId: existing.caseId,
-            });
-            return response;
-          }
-          return NextResponse.json(
-            { success: false, error: `Team name '${trimmedTeam}' is already taken! Please choose a unique team name.` },
-            { status: 409 }
-          );
-        }
-
-        const config = await currentConfig();
-        const teamCount = await Submission.countDocuments({});
-        const assignedCaseId = config.caseId;
-        if (config.roundStatus !== "waiting" || !await hasCase(assignedCaseId)) return NextResponse.json({ success: false, error: "Waiting for the host to select a case." }, { status: 409 });
-
-        const newTeamToken = crypto.randomBytes(16).toString("hex");
-        const now = new Date();
-
-        const newSubmission = await Submission.create({
-          teamName: trimmedTeam,
-          caseId: assignedCaseId,
-          squadBadge: squadBadge || "search",
-          teamToken: newTeamToken,
-          assignedQuestionIndex: teamCount,
-          teamStatus: "waiting",
-          isSubmitted: false,
-          joinedAt: now,
-          startTime: now,
-        });
-
-        const response = NextResponse.json({
-          success: true,
-          teamToken: newTeamToken,
-          submission: newSubmission,
-          roundStatus: config.roundStatus,
-          message: `Squad registered. Assigned case: ${assignedCaseId}`,
-        });
-
-        setSquadSessionCookie(response, {
-          teamName: newSubmission.teamName,
-          teamToken: newTeamToken,
-          squadBadge: newSubmission.squadBadge || "search",
-          caseId: newSubmission.caseId,
-        });
-
-        return response;
-      } else {
-        const memory = getInMemoryStore();
-        const key = trimmedTeam.toLowerCase();
-        const existing = memory.submissions.get(key);
-
-        if (existing) {
-          if (teamToken && existing.teamToken === teamToken) {
-            const response = NextResponse.json({
-              success: true,
-              message: "Session resumed in memory.",
-              teamToken: existing.teamToken,
-              submission: existing,
-              roundStatus: memory.config.roundStatus || "waiting",
-              isResume: true,
-            });
-            setSquadSessionCookie(response, {
-              teamName: existing.teamName,
-              teamToken: existing.teamToken,
-              squadBadge: existing.squadBadge || "search",
-              caseId: existing.caseId,
-            });
-            return response;
-          }
-          return NextResponse.json(
-            { success: false, error: `Team name '${trimmedTeam}' is already taken!` },
-            { status: 409 }
-          );
-        }
-
-        const cfg = memory.config;
-        const teamCount = memory.submissions.size;
-        const assignedCaseId = cfg.caseId;
-        if (cfg.roundStatus !== "waiting" || !await hasCase(assignedCaseId)) return NextResponse.json({ success: false, error: "Waiting for the host to select a case." }, { status: 409 });
-
-        const newTeamToken = crypto.randomBytes(16).toString("hex");
-        const nowISO = new Date().toISOString();
-
-        const newSubmission = {
-          teamName: trimmedTeam,
-          caseId: assignedCaseId,
-          squadBadge: squadBadge || "search",
-          teamToken: newTeamToken,
-          assignedQuestionIndex: teamCount,
-          teamStatus: "waiting" as const,
-          answers: {},
-          score: 0,
-          breakdown: { correctCount: 0, totalQuestions: 0, basePoints: 0, timeBonus: 0 },
-          timeTakenSeconds: 0,
-          isSubmitted: false,
-          joinedAt: nowISO,
-          startTime: nowISO,
-        };
-
-        memory.submissions.set(key, newSubmission);
-
-        const response = NextResponse.json({
-          success: true,
-          teamToken: newTeamToken,
-          submission: newSubmission,
-          roundStatus: cfg.roundStatus || "waiting",
-          message: `Squad registered in memory. Assigned case: ${assignedCaseId}`,
-        });
-
-        setSquadSessionCookie(response, {
-          teamName: newSubmission.teamName,
-          teamToken: newTeamToken,
-          squadBadge: newSubmission.squadBadge,
-          caseId: newSubmission.caseId,
-        });
-
-        return response;
-      }
+      const badge = existing?.squadBadge || squadBadge || "search";
+      const result = existing || await updateLobby({ action: "join", teamName: trimmedTeam, squadBadge: badge });
+      if ("error" in result) return NextResponse.json({ success: false, error: result.error }, { status: 409 });
+      const sessionData = {
+        teamName: existing?.teamName || trimmedTeam, teamToken: result.teamToken!,
+        squadBadge: badge, caseId: result.caseId!,
+      };
+      const response = NextResponse.json({
+        success: true, ...sessionData, submission: existing || { ...sessionData, teamStatus: "waiting" },
+        roundStatus: existing ? (await currentConfig()).roundStatus : "waiting", isResume: !!existing,
+      });
+      setSquadSessionCookie(response, sessionData);
+      return response;
     }
 
     // ── SUBMIT ────────────────────────────────────────────────────────────
@@ -301,7 +182,7 @@ export async function POST(request: NextRequest) {
       }
 
       if (isConnected) {
-        const submission = await Submission.findOne({ teamName: new RegExp(`^${trimmedTeam}$`, "i") });
+        const submission = await Submission.findOne({ teamName: trimmedTeam }).collation({ locale: "en", strength: 2 });
         if (!submission) return NextResponse.json({ success: false, error: "Squad not found." }, { status: 404 });
         if (submission.teamToken !== teamToken) return NextResponse.json({ success: false, error: "Unauthorized." }, { status: 401 });
 
@@ -390,6 +271,6 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ success: false, error: "Invalid action." }, { status: 400 });
   } catch (error: any) {
-    return NextResponse.json({ success: false, error: error.message || "Failed to process submission." }, { status: 500 });
+    return NextResponse.json({ success: false, error: "Could not process submission. Please retry." }, { status: 500 });
   }
 }

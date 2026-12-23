@@ -23,21 +23,33 @@ export async function POST(request: NextRequest) {
     return fail("Choose a PNG, JPEG or WebP image.", 415);
 
   const id = randomBytes(16).toString("hex");
-  const { CLOUDINARY_CLOUD_NAME: cloud, CLOUDINARY_API_KEY: key, CLOUDINARY_API_SECRET: secret } = process.env;
-  try {
-    if (cloud || key || secret) {
-      if (!cloud || !key || !secret) return fail("Complete all three Cloudinary settings first.", 503);
-      const file = new Blob([new Uint8Array(bytes)], { type: mime });
+  const cloud = process.env.CLOUDINARY_CLOUD_NAME?.trim();
+  const key = process.env.CLOUDINARY_API_KEY?.trim();
+  const secret = process.env.CLOUDINARY_API_SECRET?.trim();
+  const useAppStorage = request.headers.get("x-image-storage") === "app";
+  let warning: string | undefined;
+  let url: string | undefined;
+  if (!useAppStorage && cloud && key && secret) {
+    try {
+      // Keep the browser request binary. Only encode the validated image for Cloudinary.
+      const file = "data:" + mime + ";base64," + bytes.toString("base64");
       const form = clueUploadForm(file, key, secret, Math.floor(Date.now() / 1000));
       const response = await fetch("https://api.cloudinary.com/v1_1/" + encodeURIComponent(cloud) + "/image/upload",
-        { method: "POST", body: form, signal: AbortSignal.timeout(25000) });
+        { method: "POST", body: form, redirect: "error", signal: AbortSignal.timeout(15000) });
       const result = await readUploadResponse(response);
-      if ("error" in result) return fail(result.error, 502);
-      await saveImage(id, { mime, url: result.url });
-    } else {
-      await saveImage(id, { mime, bytes });
+      if ("error" in result) warning = result.error;
+      else url = result.url;
+    } catch {
+      warning = "Provider unavailable.";
     }
-    return NextResponse.json({ imageId: id });
+  } else if (!useAppStorage && (cloud || key || secret)) {
+    warning = "Cloudinary configuration incomplete.";
+  }
+
+  // Persist a single record. A database failure must never be reported as success.
+  try {
+    const storage = await saveImage(id, url ? { mime, url } : { mime, bytes });
+    return NextResponse.json({ imageId: id, storage, warning });
   } catch {
     return fail("Image storage unavailable.", 502);
   }

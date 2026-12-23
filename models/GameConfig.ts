@@ -2,6 +2,7 @@ import mongoose, { Schema, Document, Model } from "mongoose";
 
 export interface IGameConfig extends Document {
   configKey: string;
+  lobbyRevision: number;
   caseId: string;
   releases?: import("@/lib/mystery").Releases;
   timerDurationMinutes: number;
@@ -13,6 +14,7 @@ export interface IGameConfig extends Document {
 
 const GameConfigSchema: Schema<IGameConfig> = new Schema(
   {
+    lobbyRevision: { type: Number, default: 0 },
     configKey: { type: String, required: true, unique: true, default: "global" },
     releases: { type: Schema.Types.Mixed, default: {} },
     caseId: { type: String, default: "" },

@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import test from "node:test";
 import { clueUploadForm } from "../lib/cloudinary-upload.ts";
 
-const file = new Blob(["offline fixture"], { type: "image/png" });
+const file = "data:image/png;base64," + Buffer.from("offline fixture").toString("base64");
 const timestamp = 1700000000;
 
 test("multipart upload targets the top-level dynamic folder without setting a public ID", async () => {
@@ -15,8 +15,7 @@ test("multipart upload targets the top-level dynamic folder without setting a pu
   assert.equal(form.get("asset_folder"), "aimurdle");
   assert.equal(form.get("timestamp"), String(timestamp));
   assert.equal(form.get("api_key"), "fixture-key");
-  assert.equal(form.get("file").type, file.type);
-  assert.equal(await form.get("file").text(), await file.text());
+  assert.equal(form.get("file"), file);
 });
 
 test("SHA-256 covers the folder and timestamp in canonical order", () => {

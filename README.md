@@ -2,7 +2,7 @@
 
 Full-stack, team-based browser web game built with Next.js 14, Tailwind CSS, Lucide Icons, Mongoose, and SWR.
 
-Start at `/admin` to create or import a case and assign it to teams. The case library starts empty. See the [host guide](docs/README.md) for clue releases and image storage.
+Start at `/admin` to create or import mysteries. Teams receive each mystery once per rotation before any repeats. The case library starts empty. See the [host guide](docs/README.md) for clue releases and image storage.
 
 For full documentation, agent guidelines, and technical decision records, check the [`docs/`](./docs/) directory:
 

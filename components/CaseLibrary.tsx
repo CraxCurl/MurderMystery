@@ -6,7 +6,7 @@ import { FolderOpen, Plus, Upload } from "lucide-react";
 import { Mystery, Releases, validateCase, visible } from "@/lib/mystery";
 import CaseEditor from "./CaseEditor";
 
-type Library = { cases: Mystery[]; activeCaseId: string; releases: Releases; storage: string };
+type Library = { cases: Mystery[]; releases: Releases; storage: string; appStorage: string };
 type Props = { data?: Library; password: string; waiting: boolean };
 const button = "border-2 border-black bg-white px-3 py-2 font-bold hover:bg-[#fff5e2] disabled:opacity-40";
 const primary = "border-2 border-black bg-[#A30B37] text-white px-3 py-2 font-bold hover:bg-black disabled:opacity-40";
@@ -25,8 +25,7 @@ export default function CaseLibrary({ data, password, waiting }: Props) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const cases = data?.cases || [];
-  const active = cases.find(c => c.id === data?.activeCaseId);
-  const story = cases.find(c => c.id === selected) || active || cases[0];
+  const story = cases.find(c => c.id === selected) || cases[0];
   const released = story?.evidence.filter(e => visible(story.id, e, data?.releases)).length || 0;
 
   async function send(body: Record<string, unknown>) {
@@ -75,7 +74,7 @@ export default function CaseLibrary({ data, password, waiting }: Props) {
     <div className="flex flex-wrap items-center justify-between gap-3 p-4 border-b-2 border-black bg-[#fff5e2]">
       <div>
         <h2 className="flex items-center gap-2 text-sm font-black uppercase"><FolderOpen size={18}/> Case library</h2>
-        <p className="mt-1">{active ? "Selected for new teams — " + active.title : "No case selected. Registration is on hold."}</p>
+        <p className="mt-1">{cases.length ? `${cases.length} in rotation · Every team gets a different mystery before any repeat.` : "No cases yet. Registration is on hold."}</p>
       </div>
       {waiting && !draft && <div className="flex flex-wrap gap-2">
         <label className={button + " flex items-center gap-2 cursor-pointer focus-within:ring-2"}>
@@ -89,22 +88,21 @@ export default function CaseLibrary({ data, password, waiting }: Props) {
         <button className={primary + " flex items-center gap-2"} onClick={() => { setError(""); edit(emptyCase()); }}><Plus size={15}/> New case</button>
       </div>}
     </div>
-    {draft ? <CaseEditor initial={draft} password={password} storage={data?.storage} busy={busy || !waiting}
+    {draft ? <CaseEditor initial={draft} password={password} storage={data?.storage} appStorage={data?.appStorage} busy={busy || !waiting}
       onClose={() => { edit(null); setError(""); }}
-      onSave={(caseJson, activate) => send({ action: "save", caseJson, setActiveImmediately: activate })}/>
+      onSave={caseJson => send({ action: "save", caseJson })}/>
     : !data ? <p className="p-4">Loading case library…</p>
-    : !story ? <p className="p-5">Create a mystery or import a case file. Choose <strong>Save & assign to all</strong> to open registration.</p>
+    : !story ? <p className="p-5">Create a mystery or import a case file. Saving the first case opens registration. Additional cases join the rotation automatically.</p>
     : <fieldset disabled={busy} className="p-4 space-y-4 min-w-0">
       <div className="flex flex-wrap gap-2 items-center">
         <select aria-label="Choose case" className="min-w-0 flex-1 max-w-full font-bold p-2 border-2 border-black" value={story.id}
           onChange={e => { select(e.target.value); setError(""); }}>
-          {cases.map(c => <option key={c.id} value={c.id}>{c.title}{c.id === active?.id ? " • Selected" : ""}</option>)}
+          {cases.map(c => <option key={c.id} value={c.id}>{c.title}</option>)}
         </select>
         {waiting && <button className={button} onClick={() => { setError(""); edit(story); }}>Edit case</button>}
         <button className={button} onClick={() => exportCase(story)}>Export JSON</button>
-        {waiting && <button className={primary} onClick={() => send({ action: "set_active" })}>Assign to all teams</button>}
       </div>
-      <p>{story.suspects.length} suspects · {story.questions.length} questions · {data.storage} images
+      <p>{story.suspects.length} suspects · {story.questions.length} questions · Default image storage: {data.storage}
         {!waiting && " · Reset the lobby to edit cases."}</p>
       <div className="flex items-center justify-between gap-2 flex-wrap pt-3 border-t-2 border-black">
         <h3 className="font-black uppercase">Clue release · {released}/{story.evidence.length} visible</h3>
@@ -113,7 +111,7 @@ export default function CaseLibrary({ data, password, waiting }: Props) {
           <button className={primary} onClick={() => send({ action: "release", release: true })}>Release all</button>
         </div>}
       </div>
-      <p>Changes reach every team playing this case. Resetting the lobby restores the saved starting visibility.</p>
+      <p>Releasing a clue alerts each investigating team on this case. Resetting the lobby restores the saved starting visibility.</p>
       <div className="divide-y divide-black">
         {story.evidence.map((clue, i) => {
           const live = visible(story.id, clue, data.releases);

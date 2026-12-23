@@ -21,6 +21,7 @@ import {
   Cpu,
 } from "lucide-react";
 
+import ClueAlert from "@/components/ClueAlert";
 import SquadIconDisplay from "@/components/SquadIconDisplay";
 import { clearLocalSquadSession } from "@/lib/client-session";
 
@@ -30,10 +31,8 @@ function GameContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const teamNameFromQuery = searchParams.get("teamName") || "";
-  const caseIdFromQuery = searchParams.get("caseId") || "";
 
   const [teamName, setTeamName] = useState("");
-  const [caseId, setCaseId] = useState<string>("");
   const [squadBadge, setSquadBadge] = useState("search");
   const [activeTab, setActiveTab] = useState<"dossier" | "suspects" | "evidence" | "notebook">("dossier");
 
@@ -127,6 +126,8 @@ function GameContent() {
   // Sync team metadata from submission response
   useEffect(() => {
     if (teamSubmission) {
+      if (teamSubmission.caseId && localStorage.getItem("aimurdle_case_id") !== teamSubmission.caseId)
+        localStorage.setItem("aimurdle_case_id", teamSubmission.caseId);
       if (teamSubmission.teamName) setTeamName(teamSubmission.teamName);
       if (teamSubmission.squadBadge) setSquadBadge(teamSubmission.squadBadge);
       if (teamSubmission.isSubmitted || teamSubmission.teamStatus === "ended") {
@@ -325,6 +326,16 @@ function GameContent() {
 
   return (
     <div className="flex-1 flex flex-col min-h-screen bg-[#fbfbf9] text-black font-mono">
+      {roundStatus === "active" && teamSubmission?.teamStatus === "active" && !teamSubmission.isSubmitted && (
+        <ClueAlert key={caseData.id} evidence={caseData.evidence} caseId={caseData.id}
+          joinedAt={teamSubmission.joinedAt} onOpen={id => {
+            setIsConfirmModalOpen(false);
+            setIsDeductionModalOpen(false);
+            setSelectedEvidenceTag("ALL");
+            setActiveTab("evidence");
+            requestAnimationFrame(() => document.getElementById("clue-" + id)?.focus());
+          }}/>
+      )}
       {/* Top Booklet Command Masthead */}
       <header className="border-b-4 border-black bg-white px-4 py-2.5 z-20 flex-shrink-0">
         <div className="max-w-[720px] w-full mx-auto flex flex-wrap items-center justify-between gap-2">
@@ -588,7 +599,7 @@ function GameContent() {
                   .map((ev: any, idx: number) => {
                     const isAudio = ev.tag === "Audio Log";
                     return (
-                      <div key={ev.id} className="p-4 border-2 border-black bg-white shadow-[3px_3px_0px_#000]">
+                      <div key={ev.id} id={"clue-" + ev.id} tabIndex={-1} className="focus:outline-[#A30B37] p-4 border-2 border-black bg-white shadow-[3px_3px_0px_#000]">
                         <div className="flex flex-wrap justify-between items-center gap-1.5 pb-2 mb-2 border-b border-black">
                           <div className="flex items-center space-x-2">
                             <span className="text-xs font-bold uppercase text-[#A30B37]">

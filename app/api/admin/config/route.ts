@@ -1,4 +1,4 @@
-import { currentConfig, hasCase } from "@/lib/cases";
+import { updateLobby } from "@/lib/lobby";
 import { NextRequest, NextResponse } from "next/server";
 import { connectToDatabase, getInMemoryStore } from "@/lib/mongodb";
 import GameConfig from "@/models/GameConfig";
@@ -18,8 +18,10 @@ export async function POST(request: NextRequest) {
 
     const { isConnected } = await connectToDatabase();
 
-    if (action === "start_round" && !await hasCase((await currentConfig()).caseId)) {
-      return NextResponse.json({ success: false, error: "Select a case first." }, { status: 409 });
+    if (action === "start_round") {
+      const result = await updateLobby({ action: "start" });
+      if ("error" in result) return NextResponse.json({ success: false, error: result.error }, { status: 409 });
+      return NextResponse.json(result);
     }
     if (isConnected) {
       let config = await GameConfig.findOne({ configKey: "global" });
@@ -35,15 +37,9 @@ export async function POST(request: NextRequest) {
         });
       }
 
-      const now = new Date();
 
-      if (action === "start_round") {
-        config.roundStatus = "active";
-        config.roundStartedAt = now;
-        config.answerKeyRevealed = false;
-        await Submission.updateMany({ teamStatus: "waiting" }, { $set: { teamStatus: "active" } });
 
-      } else if (action === "end_round") {
+      if (action === "end_round") {
         config.roundStatus = "ended";
         config.answerKeyRevealed = true; // Auto-reveal answers on round end
         await Submission.updateMany(
@@ -80,17 +76,9 @@ export async function POST(request: NextRequest) {
     // Fallback in-memory
     const memory = getInMemoryStore();
     const cfg = memory.config;
-    const nowISO = new Date().toISOString();
 
-    if (action === "start_round") {
-      cfg.roundStatus = "active";
-      cfg.roundStartedAt = nowISO;
-      cfg.answerKeyRevealed = false;
-      memory.submissions.forEach((sub: any) => {
-        if (sub.teamStatus === "waiting") sub.teamStatus = "active";
-      });
 
-    } else if (action === "end_round") {
+    if (action === "end_round") {
       cfg.roundStatus = "ended";
       cfg.answerKeyRevealed = true; // Auto-reveal answers on round end
       memory.submissions.forEach((sub: any) => {
