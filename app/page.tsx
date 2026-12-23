@@ -103,12 +103,6 @@ export default function LandingPage() {
         <div className="flex justify-between items-center pb-2 border-b-2 border-black text-xs font-bold uppercase tracking-wider text-[#6b7280]">
           <span>INVESTIGATIONS</span>
           <span>THE DAILY MYSTERY DOSSIER</span>
-          <a
-            href="/admin"
-            className="px-2 py-0.5 border-2 border-black bg-white text-black hover:bg-[#fff5e2] font-bold shadow-[2px_2px_0px_#000] transition"
-          >
-            [ HOST LOGIN ]
-          </a>
         </div>
 
         {/* Main Title Banner */}
