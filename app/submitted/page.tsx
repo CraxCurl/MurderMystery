@@ -66,11 +66,10 @@ function SubmittedContent() {
   });
 
   const submission = subRes?.submission;
-  const caseId = submission?.caseId || (typeof window !== "undefined" ? localStorage.getItem("aimurdle_case_id") : "") || "ghost-in-the-model";
-  const { data: caseRes } = useSWR(`/api/cases/${caseId}`, fetcher);
+  const caseId = submission?.caseId || (typeof window !== "undefined" ? localStorage.getItem("aimurdle_case_id") : "") || "";
 
   const config = configRes?.config;
-  const caseData = caseRes?.case;
+  const caseData = subRes?.caseData;
 
   const [hasTriggeredConfetti, setHasTriggeredConfetti] = useState(false);
 
@@ -149,7 +148,7 @@ function SubmittedContent() {
           <div className="space-y-5">
             <div className="border-b-2 border-black pb-3">
               <span className="text-[10px] font-bold uppercase tracking-widest text-[#A30B37] block mb-1">
-                [ CASE #{caseId.toUpperCase()} // OFFICIAL ARCHIVE ]
+                [ CASE #{caseData?.title || caseId} // OFFICIAL ARCHIVE ]
               </span>
               <h1 className="text-xl md:text-2xl font-black uppercase text-black">
                 ACCUSATION SEALED & FILED
@@ -196,7 +195,7 @@ function SubmittedContent() {
           <div className="space-y-6 text-left">
             <div className="border-b-2 border-black pb-3 text-center">
               <span className="text-[10px] font-bold uppercase tracking-widest text-[#A30B37] block mb-1">
-                [ CASE #{caseId.toUpperCase()} // OFFICIAL VERDICT ]
+                [ CASE #{caseData?.title || caseId} // OFFICIAL VERDICT ]
               </span>
               <h1 className="text-xl md:text-2xl font-black uppercase text-black">
                 OFFICIAL SOLUTION REVEALED
@@ -225,7 +224,7 @@ function SubmittedContent() {
 
               <div className="flex justify-center space-x-4 text-xs font-bold border-t border-black pt-2 text-[#6b7280]">
                 <span>
-                  CORRECT: <strong className="text-[#A30B37]">{submission.breakdown?.correctCount || 0} / {caseData?.questions?.length || 3}</strong>
+                  CORRECT: <strong className="text-[#A30B37]">{submission.breakdown?.correctCount || 0} / {caseData?.questions?.length || 0}</strong>
                 </span>
                 <span>•</span>
                 <span>

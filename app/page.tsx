@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import useSWR from "swr";
 import { useRouter } from "next/navigation";
 import { clearLocalSquadSession } from "@/lib/client-session";
 import {
@@ -17,6 +18,8 @@ import {
 
 export default function LandingPage() {
   const router = useRouter();
+  const { data, error: configError } = useSWR("/api/config", (url: string) => fetch(url).then(r => r.json()), { refreshInterval: 3000 });
+  const open = data?.config?.registrationOpen;
   const [teamName, setTeamName] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -98,10 +101,10 @@ export default function LandingPage() {
       {/* Newspaper Booklet Masthead */}
       <header className="w-full pb-3 mb-6 border-b-4 border-black text-center">
         <div className="flex justify-between items-center pb-2 border-b-2 border-black text-xs font-bold uppercase tracking-wider text-[#6b7280]">
-          <span>VOL. 1 // CASE #092</span>
+          <span>INVESTIGATIONS</span>
           <span>THE DAILY MYSTERY DOSSIER</span>
           <a
-            href="https://acmurdle.vercel.app/admin"
+            href="/admin"
             className="px-2 py-0.5 border-2 border-black bg-white text-black hover:bg-[#fff5e2] font-bold shadow-[2px_2px_0px_#000] transition"
           >
             [ HOST LOGIN ]
@@ -115,7 +118,7 @@ export default function LandingPage() {
           </h1>
           <div className="w-full border-t border-b-2 border-black my-2 py-0.5 text-center">
             <span className="text-xs md:text-sm font-bold uppercase tracking-wider text-[#6b7280]">
-              SOLVE THE MURDER IN THE MODEL
+              SOLVE THE MURDER MYSTERY
             </span>
           </div>
         </div>
@@ -130,7 +133,11 @@ export default function LandingPage() {
             [ SQUAD REGISTRATION DOCKET ]
           </h2>
           <p className="text-[11px] text-[#6b7280] uppercase">
-            Enter your investigator callsign to access your allotted mystery case dossier
+            {configError || data?.error ? "Registration unavailable. Retrying…"
+              : !data ? "Checking registration…"
+              : open ? "Enter your team name to join the investigation."
+              : data.config.roundStatus === "waiting" ? "Waiting for the host to select a mystery."
+              : "Registration opens when the host resets the lobby."}
           </p>
         </div>
 
@@ -161,13 +168,13 @@ export default function LandingPage() {
           {/* Primary Action Button */}
           <button
             type="submit"
-            disabled={loading}
+            disabled={loading || !open}
             className="w-full py-3.5 bg-[#A30B37] hover:bg-[#85082c] text-white border-[3px] border-black font-mono font-bold uppercase tracking-widest text-xs md:text-sm shadow-[4px_4px_0px_#000000] active:translate-x-[2px] active:translate-y-[2px] active:shadow-[2px_2px_0px_#000000] transition disabled:opacity-50"
           >
             {loading ? (
               <span>ALLOTTING CASE FILE...</span>
             ) : (
-              <span>START INVESTIGATION</span>
+              <span>{open ? "START INVESTIGATION" : "WAITING FOR HOST"}</span>
             )}
           </button>
         </form>

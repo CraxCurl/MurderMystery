@@ -1,69 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { connectToDatabase, getInMemoryStore } from "@/lib/mongodb";
 import Submission from "@/models/Submission";
-import GameConfig from "@/models/GameConfig";
 import { clearSquadSessionCookie, getSquadSessionFromReq, setSquadSessionCookie } from "@/lib/session";
-import path from "path";
-import fs from "fs/promises";
+import { loadCase, hasCase, publicCase, currentConfig } from "@/lib/cases";
+import { normalizeAnswer as normalizeString, baseScore } from "@/lib/mystery";
 import crypto from "crypto";
 
 export const dynamic = "force-dynamic";
 
-// Helper to normalize strings for robust answer comparison
-function normalizeString(str?: string): string {
-  if (!str) return "";
-  return str.trim().toLowerCase().replace(/[\s\-_:'"]/g, "");
-}
-
-// Helper to list all available case IDs in data/cases/
-async function getAvailableCaseIds(): Promise<string[]> {
-  const casesDir = path.join(process.cwd(), "data", "cases");
-  try {
-    const files = await fs.readdir(casesDir);
-    const caseIds = files.filter((f) => f.endsWith(".json")).map((f) => f.replace(".json", ""));
-    return caseIds.length > 0 ? caseIds : ["ghost-in-the-model", "poisoned-weights", "rogue-agent", "silicon-sabotage", "quantum-deadlock"];
-  } catch {
-    return ["ghost-in-the-model", "poisoned-weights", "rogue-agent", "silicon-sabotage", "quantum-deadlock"];
-  }
-}
-
-// Helper to load specific case file
-async function loadCase(caseId: string = "ghost-in-the-model") {
-  const filePath = path.join(process.cwd(), "data", "cases", `${caseId}.json`);
-  try {
-    const content = await fs.readFile(filePath, "utf-8");
-    return JSON.parse(content);
-  } catch {
-    const defaultPath = path.join(process.cwd(), "data", "cases", "ghost-in-the-model.json");
-    const content = await fs.readFile(defaultPath, "utf-8");
-    return JSON.parse(content);
-  }
-}
-
-function withoutAnswerKey(caseData: Record<string, unknown>) {
-  const { answerKey: _answerKey, ...publicCaseData } = caseData;
-  return publicCaseData;
-}
-
-// Get or create global game config
-async function getConfig() {
-  let config = await GameConfig.findOne({ configKey: "global" });
-  if (!config) {
-    config = await GameConfig.create({
-      configKey: "global",
-      caseId: "ghost-in-the-model",
-      timerDurationMinutes: 15,
-      roundStatus: "waiting",
-      roundStartedAt: null,
-      answerKeyRevealed: false,
-      roundName: "Round 1 - NeuraCore AI Cleanroom",
-    });
-  }
-  return config;
-}
-
 // Scoring constants — max possible = 1000
-const BASE_PER_QUESTION = 250; // 3 questions × 250 = 750 max base
 const MAX_TIME_BONUS = 250;    // 250 time bonus → total cap 1000
 
 // Helper to fetch sorted leaderboard
@@ -77,7 +22,7 @@ async function getLeaderboardList() {
     return list;
   }
   const memory = getInMemoryStore();
-  return Array.from(memory.submissions.values()).sort((a, b) => {
+  return Array.from(memory.submissions.values(), ({ teamToken, answers, ...row }) => row).sort((a, b) => {
     if (b.score !== a.score) return b.score - a.score;
     if (a.timeTakenSeconds !== b.timeTakenSeconds) return a.timeTakenSeconds - b.timeTakenSeconds;
     return new Date(a.joinedAt).getTime() - new Date(b.joinedAt).getTime();
@@ -95,8 +40,7 @@ export async function GET(request: NextRequest) {
     const leaderboard = await getLeaderboardList();
 
     if (isPublicLeaderboardRequest) {
-      const { isConnected } = await connectToDatabase();
-      const config = isConnected ? await getConfig() : getInMemoryStore().config;
+      const config = await currentConfig();
       if (config.roundStatus !== "ended") {
         return NextResponse.json(
           { success: false, error: "Leaderboard is available after the host ends the round." },
@@ -131,13 +75,13 @@ export async function GET(request: NextRequest) {
         return response;
       }
 
-      if (teamToken && submission.teamToken !== teamToken) {
+      if (submission.teamToken !== teamToken) {
         return NextResponse.json({ success: false, error: "Unauthorized: Invalid team token." }, { status: 401 });
       }
 
-      const config = await getConfig();
-      const caseData = await loadCase(submission.caseId || "ghost-in-the-model");
-      const answerKey = config.answerKeyRevealed ? (caseData.answerKey || {}) : undefined;
+      const config = await currentConfig();
+      const caseData = await loadCase(submission.caseId);
+      const answerKey = submission.teamStatus !== "waiting" && config.answerKeyRevealed ? (caseData.answerKey || {}) : undefined;
 
       return NextResponse.json({
         success: true,
@@ -145,7 +89,7 @@ export async function GET(request: NextRequest) {
         roundStatus: config.roundStatus,
         roundStartedAt: config.roundStartedAt,
         timerDurationMinutes: config.timerDurationMinutes,
-        caseData: withoutAnswerKey(caseData),
+        caseData: submission.teamStatus === "waiting" ? { title: caseData.title } : publicCase(caseData, config.releases),
         answerKey,
         leaderboard,
         serverTime: new Date().toISOString(),
@@ -165,13 +109,13 @@ export async function GET(request: NextRequest) {
       clearSquadSessionCookie(response);
       return response;
     }
-    if (teamToken && submission.teamToken !== teamToken) {
+    if (submission.teamToken !== teamToken) {
       return NextResponse.json({ success: false, error: "Unauthorized: Invalid team token." }, { status: 401 });
     }
 
     const cfg = memory.config;
-    const caseData = await loadCase(submission.caseId || "ghost-in-the-model");
-    const answerKey = cfg.answerKeyRevealed ? (caseData.answerKey || {}) : undefined;
+    const caseData = await loadCase(submission.caseId);
+    const answerKey = submission.teamStatus !== "waiting" && cfg.answerKeyRevealed ? (caseData.answerKey || {}) : undefined;
 
     return NextResponse.json({
       success: true,
@@ -179,7 +123,7 @@ export async function GET(request: NextRequest) {
       roundStatus: cfg.roundStatus || "waiting",
       roundStartedAt: cfg.roundStartedAt || null,
       timerDurationMinutes: cfg.timerDurationMinutes || 15,
-      caseData: withoutAnswerKey(caseData),
+      caseData: submission.teamStatus === "waiting" ? { title: caseData.title } : publicCase(caseData, cfg.releases),
       answerKey,
       leaderboard,
       serverTime: new Date().toISOString(),
@@ -207,14 +151,14 @@ export async function POST(request: NextRequest) {
 
     // ── JOIN ──────────────────────────────────────────────────────────────
     if (action === "join") {
-      const availableCaseIds = await getAvailableCaseIds();
+
 
       if (isConnected) {
         const existing = await Submission.findOne({ teamName: new RegExp(`^${trimmedTeam}$`, "i") });
 
         if (existing) {
           if (teamToken && existing.teamToken === teamToken) {
-            const config = await getConfig();
+            const config = await currentConfig();
             const response = NextResponse.json({
               success: true,
               message: "Session resumed.",
@@ -237,9 +181,10 @@ export async function POST(request: NextRequest) {
           );
         }
 
-        const config = await getConfig();
+        const config = await currentConfig();
         const teamCount = await Submission.countDocuments({});
-        const assignedCaseId = availableCaseIds[teamCount % availableCaseIds.length];
+        const assignedCaseId = config.caseId;
+        if (config.roundStatus !== "waiting" || !await hasCase(assignedCaseId)) return NextResponse.json({ success: false, error: "Waiting for the host to select a case." }, { status: 409 });
 
         const newTeamToken = crypto.randomBytes(16).toString("hex");
         const now = new Date();
@@ -303,7 +248,8 @@ export async function POST(request: NextRequest) {
 
         const cfg = memory.config;
         const teamCount = memory.submissions.size;
-        const assignedCaseId = availableCaseIds[teamCount % availableCaseIds.length];
+        const assignedCaseId = cfg.caseId;
+        if (cfg.roundStatus !== "waiting" || !await hasCase(assignedCaseId)) return NextResponse.json({ success: false, error: "Waiting for the host to select a case." }, { status: 409 });
 
         const newTeamToken = crypto.randomBytes(16).toString("hex");
         const nowISO = new Date().toISOString();
@@ -317,7 +263,7 @@ export async function POST(request: NextRequest) {
           teamStatus: "waiting" as const,
           answers: {},
           score: 0,
-          breakdown: { correctCount: 0, totalQuestions: 3, basePoints: 0, timeBonus: 0 },
+          breakdown: { correctCount: 0, totalQuestions: 0, basePoints: 0, timeBonus: 0 },
           timeTakenSeconds: 0,
           isSubmitted: false,
           joinedAt: nowISO,
@@ -359,14 +305,14 @@ export async function POST(request: NextRequest) {
         if (!submission) return NextResponse.json({ success: false, error: "Squad not found." }, { status: 404 });
         if (submission.teamToken !== teamToken) return NextResponse.json({ success: false, error: "Unauthorized." }, { status: 401 });
 
-        const config = await getConfig();
+        const config = await currentConfig();
         if (config.roundStatus !== "active" || submission.teamStatus !== "active") {
           return NextResponse.json(
             { success: false, error: "The host has not started this round, or it has already ended." },
             { status: 409 }
           );
         }
-        const caseData = await loadCase(submission.caseId || "ghost-in-the-model");
+        const caseData = await loadCase(submission.caseId);
         const questions: Array<{ id: string }> = caseData.questions || [];
         const answerKey: Record<string, string> = caseData.answerKey || {};
 
@@ -379,7 +325,7 @@ export async function POST(request: NextRequest) {
           }
         });
 
-        const basePoints = correctCount * BASE_PER_QUESTION;
+        const basePoints = baseScore(correctCount, questions.length);
         const totalRoundSeconds = config.timerDurationMinutes * 60;
         const timeBonus = correctCount > 0
           ? Math.floor((Math.max(0, totalRoundSeconds - timeTakenSeconds) / totalRoundSeconds) * MAX_TIME_BONUS)
@@ -388,7 +334,7 @@ export async function POST(request: NextRequest) {
 
         submission.answers = answers;
         submission.score = totalScore;
-        submission.breakdown = { correctCount, totalQuestions: questions.length || 3, basePoints, timeBonus };
+        submission.breakdown = { correctCount, totalQuestions: questions.length, basePoints, timeBonus };
         submission.timeTakenSeconds = timeTakenSeconds;
         submission.isSubmitted = true;
         submission.teamStatus = "submitted";
@@ -410,7 +356,7 @@ export async function POST(request: NextRequest) {
             { status: 409 }
           );
         }
-        const caseData = await loadCase(submission.caseId || "ghost-in-the-model");
+        const caseData = await loadCase(submission.caseId);
         const questions: Array<{ id: string }> = caseData.questions || [];
         const answerKey: Record<string, string> = caseData.answerKey || {};
 
@@ -423,7 +369,7 @@ export async function POST(request: NextRequest) {
           }
         });
 
-        const basePoints = correctCount * BASE_PER_QUESTION;
+        const basePoints = baseScore(correctCount, questions.length);
         const totalRoundSeconds = (cfg.timerDurationMinutes || 15) * 60;
         const timeBonus = correctCount > 0
           ? Math.floor((Math.max(0, totalRoundSeconds - timeTakenSeconds) / totalRoundSeconds) * MAX_TIME_BONUS)
@@ -431,7 +377,7 @@ export async function POST(request: NextRequest) {
 
         submission.answers = answers;
         submission.score = Math.min(1000, basePoints + timeBonus);
-        submission.breakdown = { correctCount, totalQuestions: questions.length || 3, basePoints, timeBonus };
+        submission.breakdown = { correctCount, totalQuestions: questions.length, basePoints, timeBonus };
         submission.timeTakenSeconds = timeTakenSeconds;
         submission.isSubmitted = true;
         submission.teamStatus = "submitted";

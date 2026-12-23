@@ -1,0 +1,59 @@
+export type Suspect = { id: string; name: string; role: string; avatar: string; bio: string; alibi: string; motive: string };
+export type Clue = { id: string; title: string; tag: string; timestamp: string; type: string; content: string; imageId?: string; alt?: string; hidden?: boolean };
+export type Question = { id: string; label: string; question: string; options: string[] };
+export type Mystery = {
+  id: string; title: string; subtitle: string; difficulty: string; summary: string;
+  victim: { name: string; role: string; timeOfDeath: string; location: string };
+  suspects: Suspect[]; evidence: Clue[]; questions: Question[]; answerKey: Record<string, string>;
+};
+
+export type Releases = Record<string, Record<string, boolean>>;
+export function visible(caseId: string, clue: Clue, releases?: Releases) {
+  return releases?.["c_" + caseId]?.["e_" + clue.id] ?? (clue.hidden === false);
+}
+
+export function baseScore(correct: number, count: number) {
+  return count ? Math.round(750 * correct / count) : 0;
+}
+
+export function normalizeAnswer(value: unknown) {
+  return typeof value === "string" ? value.trim().toLowerCase().replace(/[\s\-_:'"]/g, "") : "";
+}
+
+export const validId = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/;
+export const imageIdPattern = /^[a-f0-9]{32}$/;
+
+export function validateCase(c: Mystery) {
+  const filled = (s: unknown) => typeof s === "string" && !!s.trim();
+  if (!c || typeof c.id !== "string" || !validId.test(c.id) || c.id === "random" ||
+      !filled(c.title) || !filled(c.summary) || !filled(c.victim?.name))
+    return "Enter a case title, the story and a victim name.";
+  if (!c.answerKey || typeof c.answerKey !== "object" || Array.isArray(c.answerKey) || !Array.isArray(c.questions) || !c.questions.length ||
+      !Array.isArray(c.suspects) || !Array.isArray(c.evidence))
+    return "Include at least one question.";
+  for (const group of [c.questions, c.suspects, c.evidence]) {
+    const ids = new Set<string>();
+    for (const item of group) {
+      if (typeof item?.id !== "string" || !validId.test(item.id) || ids.has(item.id))
+        return "Each entry needs a unique identifier.";
+      ids.add(item.id);
+    }
+  }
+  if (c.suspects.some(s => !filled(s.name))) return "Give each suspect a name.";
+  for (const e of c.evidence) {
+    if (!filled(e.title) || !(filled(e.content) || e.imageId)) return "Each clue needs a title and text or an image.";
+    if (e.imageId && !imageIdPattern.test(e.imageId)) return "Invalid clue image.";
+    if (e.hidden !== undefined && typeof e.hidden !== "boolean") return "Invalid release setting.";
+  }
+  for (const q of c.questions) {
+    if (["constructor", "prototype", "toString"].includes(q.id) || !filled(q.question) || !Array.isArray(q.options) || q.options.length < 2 ||
+        !q.options.every(normalizeAnswer) || new Set(q.options.map(normalizeAnswer)).size !== q.options.length ||
+        !q.options.includes(c.answerKey[q.id])) return "Each question needs a prompt, distinct choices and a selected correct answer.";
+  }
+  const fields = [c.victim, ...c.suspects, ...c.evidence, ...c.questions];
+  if ([c.subtitle, c.difficulty].some(v => v != null && typeof v !== "string") ||
+      fields.some(item => Object.entries(item).some(([key, value]) =>
+        !["options", "points", "hidden"].includes(key) && typeof value !== "string")))
+    return "Invalid field type.";
+  return "";
+}

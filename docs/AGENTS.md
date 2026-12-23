@@ -17,9 +17,9 @@ This document outlines the architectural patterns, conventions, and security gui
 - **Rule**: Do not add database fallbacks that allow deployed squads, rounds, or scores to run without MongoDB.
 
 ### 3. API Security & Cheating Prevention
-- **Answer Key Protection**: The master answer key (`answerKey`) stored in `data/cases/<caseId>.json` MUST NOT be exposed to the public client API (`/api/cases/[caseId]/route.ts`).
+- **Answer Key Protection** Keep case records admin-only. Filter player responses through `publicCase` in `lib/cases.ts`.
 - Public endpoints must strip `answerKey` before returning case dossier payloads to prevent users from inspecting HTTP responses in Chrome DevTools to cheat.
-- Server-side scoring in `/api/submissions/route.ts` reads the server-side master file directly to compute points.
+- Server-side scoring in `/api/submissions/route.ts` reads the assigned database record directly to compute points.
 
 ### 4. Admin Authentication
 - Admin API endpoints (`/api/admin/config`, `/api/admin/submissions`) require authentication verified via `lib/admin-auth.ts`.
@@ -28,9 +28,9 @@ This document outlines the architectural patterns, conventions, and security gui
 
 ---
 
-## 📄 Case Schema Specification (`data/cases/<caseId>.json`)
+## Case JSON
 
-To add a new mystery case to AIMurdle, create a JSON file under `data/cases/` following this structure:
+Use Import JSON in the admin case library. The editor creates a fresh ID for each import. Each question needs a unique ID, distinct options and an exact matching entry in the answer key. Use an empty array for optional suspects or clues. New clues default to hidden. The round timer is set in the host controls.
 
 ```json
 {
@@ -38,7 +38,6 @@ To add a new mystery case to AIMurdle, create a JSON file under `data/cases/` fo
   "title": "Case Title",
   "subtitle": "Subtitle Description",
   "difficulty": "BEGINNER | INTERMEDIATE | HARD",
-  "timeLimitMinutes": 15,
   "victim": {
     "name": "Victim Name",
     "role": "Role / Occupation",
@@ -61,7 +60,8 @@ To add a new mystery case to AIMurdle, create a JSON file under `data/cases/` fo
     {
       "id": "evd_1",
       "title": "Evidence Title",
-      "type": "METRICS | CODE | AUDIO_TRANSCRIPT | SYSTEM_LOG | FINANCIAL",
+      "type": "CLUE",
+      "hidden": true,
       "tag": "Category Tag",
       "timestamp": "Timestamp",
       "content": "Raw log or transcript content..."
@@ -70,17 +70,13 @@ To add a new mystery case to AIMurdle, create a JSON file under `data/cases/` fo
   "questions": [
     {
       "id": "q1",
-      "label": "Question 1: The Killer",
+      "label": "Question 1",
       "question": "Question text...",
-      "options": ["Option A", "Option B", "Option C", "Option D"],
-      "points": 350
+      "options": ["Option A", "Option B", "Option C", "Option D"]
     }
   ],
   "answerKey": {
-    "q1": "Exact Matching Option String",
-    "q2": "Exact Matching Option String",
-    "q3": "Exact Matching Option String",
-    "q4": "Exact Matching Option String"
+    "q1": "Option A"
   }
 }
 ```

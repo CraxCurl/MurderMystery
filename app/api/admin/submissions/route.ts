@@ -2,20 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { connectToDatabase, getInMemoryStore } from "@/lib/mongodb";
 import Submission from "@/models/Submission";
 import { verifyAdminAuth } from "@/lib/admin-auth";
-import path from "path";
-import fs from "fs/promises";
+import { loadCase } from "@/lib/cases";
+import { normalizeAnswer } from "@/lib/mystery";
 
 export const dynamic = "force-dynamic";
-
-async function loadCase(caseId: string) {
-  const filePath = path.join(process.cwd(), "data", "cases", `${caseId}.json`);
-  return JSON.parse(await fs.readFile(filePath, "utf-8"));
-}
-
-function normalizeAnswer(value?: string) {
-  return (value || "").trim().toLowerCase().replace(/[\s\-_:'"]/g, "");
-}
-
 
 export async function GET(request: NextRequest) {
   try {
@@ -146,7 +136,7 @@ export async function POST(request: NextRequest) {
     }
 
     if (action === "answer_review") {
-      const caseData = await loadCase(submission.caseId || "ghost-in-the-model");
+      const caseData = await loadCase(submission.caseId);
       const answers = submission.answers instanceof Map
         ? Object.fromEntries(submission.answers)
         : submission.answers || {};

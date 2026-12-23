@@ -23,6 +23,7 @@ import {
   Zap,
   RefreshCw,
 } from "lucide-react";
+import CaseLibrary from "@/components/CaseLibrary";
 import SquadIconDisplay from "@/components/SquadIconDisplay";
 
 const fetcher = (url: string, password?: string) =>
@@ -78,7 +79,7 @@ export default function AdminPage() {
     { refreshInterval: 2000 }
   );
 
-  const { data: casesData } = useSWR(
+  const { data: casesData, error: casesError } = useSWR(
     isAuthenticated ? ["/api/admin/cases", adminPassword] : null,
     ([url, pass]: [string, string]) => fetcher(url, pass)
   );
@@ -86,6 +87,11 @@ export default function AdminPage() {
   const submissions = subData?.submissions || [];
   const config = configData?.config;
   const availableCases: Array<{ id: string; title: string }> = casesData?.cases || [];
+
+  const ready = availableCases.some(c => c.id === casesData?.activeCaseId);
+  const questionCount = (s: any) => s.breakdown?.totalQuestions && s.isSubmitted
+    ? s.breakdown.totalQuestions : casesData?.cases?.find((c: any) => c.id === s.caseId)?.questions.length ?? 0;
+  const caseName = (id: string) => availableCases.find(c => c.id === id)?.title || "Unassigned";
 
   // Sync round name from config
   useEffect(() => {
@@ -96,7 +102,7 @@ export default function AdminPage() {
 
   const sendConfigAction = async (payload: any) => {
     try {
-      await fetch("/api/admin/config", {
+      const response = await fetch("/api/admin/config", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -104,6 +110,8 @@ export default function AdminPage() {
         },
         body: JSON.stringify(payload),
       });
+      if (!response.ok) setReviewError((await response.json()).error);
+      mutate(["/api/admin/cases", adminPassword]);
       mutate("/api/config");
       mutate(["/api/admin/submissions", adminPassword]);
     } catch (e) {
@@ -196,9 +204,9 @@ export default function AdminPage() {
     content += "Rank,Team Name,Points Earned,Correct Answers,Time Taken (s),Assigned Case,Status\n";
     submissions.forEach((s: any, idx: number) => {
       const team = (s.teamName || "").replace(/"/g, '""');
-      const caseTitle = (s.caseId || "").replace(/-/g, " ").replace(/"/g, '""');
+      const caseTitle = caseName(s.caseId).replace(/"/g, '""');
       const status = s.isSubmitted ? "Sealed" : (s.teamStatus || "Active");
-      content += `${idx + 1},"${team}",${s.score || 0},"${s.breakdown?.correctCount || 0}/3",${s.timeTakenSeconds || 0},"${caseTitle}","${status}"\n`;
+      content += `${idx + 1},"${team}",${s.score || 0},"${s.breakdown?.correctCount || 0}/${questionCount(s)}",${s.timeTakenSeconds || 0},"${caseTitle}","${status}"\n`;
     });
     const blob = new Blob([content], { type: "application/vnd.ms-excel;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
@@ -310,14 +318,14 @@ export default function AdminPage() {
                     <div>
                       <div className="text-sm font-black uppercase">{s.teamName}</div>
                       <div className="text-[10px] font-bold text-[#6b7280] uppercase">
-                        {s.caseId?.replace(/-/g, " ") || "—"}
+                        {caseName(s.caseId)}
                       </div>
                     </div>
                   </div>
                   <div className="text-right">
                     <div className="text-xl font-black">{s.score || 0} PTS</div>
                     <div className="text-[10px] text-[#6b7280] font-bold">
-                      {s.breakdown?.correctCount || 0}/3 correct • {s.timeTakenSeconds || 0}s
+                      {s.breakdown?.correctCount || 0}/{questionCount(s)} correct • {s.timeTakenSeconds || 0}s
                     </div>
                   </div>
                 </div>
@@ -385,6 +393,9 @@ export default function AdminPage() {
           ))}
         </div>
 
+        {casesError || casesData?.error ? <p role="alert">Case library unavailable. Reload to retry.</p> :
+          <CaseLibrary data={casesData} password={adminPassword} waiting={roundStatus === "waiting"}/>}
+
         {/* ── MAIN CONTROL ROW ────────────────────────────────────────── */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
 
@@ -426,11 +437,12 @@ export default function AdminPage() {
             <div className="space-y-2">
               {roundStatus === "waiting" && (
                 <button
+                  disabled={!ready}
                   onClick={() => sendConfigAction({ action: "start_round" })}
                   className="w-full py-3 bg-[#A30B37] hover:bg-[#85082c] text-white border-[3px] border-black text-sm font-black uppercase flex items-center justify-center gap-2 shadow-[3px_3px_0px_#000] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none transition"
                 >
                   <Play className="w-4 h-4" />
-                  START ROUND FOR ALL TEAMS
+                  {ready ? "START ROUND FOR ALL TEAMS" : "SELECT A CASE TO START"}
                 </button>
               )}
 
@@ -522,7 +534,7 @@ export default function AdminPage() {
                   type="text"
                   value={roundName}
                   onChange={(e) => setRoundName(e.target.value)}
-                  placeholder="e.g. Round 1 — The Ghost in the Model"
+                  placeholder="e.g. Round 1"
                   className="flex-1 border-2 border-black bg-white px-3 py-1.5 text-xs font-bold text-black outline-none shadow-[2px_2px_0px_#000] focus:border-[#A30B37] placeholder-[#6b7280]"
                 />
                 <button
@@ -651,7 +663,7 @@ export default function AdminPage() {
                           <span className={s.breakdown?.correctCount > 0 ? "text-[#A30B37]" : "text-[#6b7280]"}>
                             {s.breakdown?.correctCount || 0}
                           </span>
-                          <span className="text-[#6b7280]">/3</span>
+                          <span className="text-[#6b7280]">/{questionCount(s)}</span>
                         </td>
 
                         <td className="p-3 text-center font-black">

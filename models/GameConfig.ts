@@ -3,6 +3,7 @@ import mongoose, { Schema, Document, Model } from "mongoose";
 export interface IGameConfig extends Document {
   configKey: string;
   caseId: string;
+  releases?: import("@/lib/mystery").Releases;
   timerDurationMinutes: number;
   roundStatus: "waiting" | "active" | "ended";
   roundStartedAt: Date | null;
@@ -13,7 +14,8 @@ export interface IGameConfig extends Document {
 const GameConfigSchema: Schema<IGameConfig> = new Schema(
   {
     configKey: { type: String, required: true, unique: true, default: "global" },
-    caseId: { type: String, default: "ghost-in-the-model" },
+    releases: { type: Schema.Types.Mixed, default: {} },
+    caseId: { type: String, default: "" },
     timerDurationMinutes: { type: Number, default: 15 },
     roundStatus: {
       type: String,
@@ -22,7 +24,7 @@ const GameConfigSchema: Schema<IGameConfig> = new Schema(
     },
     roundStartedAt: { type: Date, default: null },
     answerKeyRevealed: { type: Boolean, default: false },
-    roundName: { type: String, default: "Round 1 - NeuraCore AI Cleanroom" },
+    roundName: { type: String, default: "Round 1" },
   },
   { timestamps: true }
 );

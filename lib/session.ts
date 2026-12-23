@@ -54,7 +54,7 @@ export function getSquadSessionFromReq(req: NextRequest): SquadSessionData | nul
       teamName: headerName,
       teamToken: headerToken,
       squadBadge: headerBadge,
-      caseId: "ghost-in-the-model",
+      caseId: "",
     };
   }
 

@@ -1,3 +1,4 @@
+import { currentConfig, hasCase } from "@/lib/cases";
 import { NextRequest, NextResponse } from "next/server";
 import { connectToDatabase, getInMemoryStore } from "@/lib/mongodb";
 import GameConfig from "@/models/GameConfig";
@@ -17,17 +18,20 @@ export async function POST(request: NextRequest) {
 
     const { isConnected } = await connectToDatabase();
 
+    if (action === "start_round" && !await hasCase((await currentConfig()).caseId)) {
+      return NextResponse.json({ success: false, error: "Select a case first." }, { status: 409 });
+    }
     if (isConnected) {
       let config = await GameConfig.findOne({ configKey: "global" });
       if (!config) {
         config = await GameConfig.create({
           configKey: "global",
-          caseId: "ghost-in-the-model",
+          caseId: "",
           timerDurationMinutes: 15,
           roundStatus: "waiting",
           roundStartedAt: null,
           answerKeyRevealed: false,
-          roundName: "Round 1 - NeuraCore AI Cleanroom",
+          roundName: "Round 1",
         });
       }
 
@@ -50,6 +54,7 @@ export async function POST(request: NextRequest) {
       } else if (action === "reset_round") {
         config.roundStatus = "waiting";
         config.roundStartedAt = null;
+        config.releases = {};
         config.answerKeyRevealed = false;
         await Submission.deleteMany({});
 
@@ -95,6 +100,7 @@ export async function POST(request: NextRequest) {
     } else if (action === "reset_round") {
       cfg.roundStatus = "waiting";
       cfg.roundStartedAt = null;
+      cfg.releases = {};
       cfg.answerKeyRevealed = false;
       memory.submissions.clear();
 

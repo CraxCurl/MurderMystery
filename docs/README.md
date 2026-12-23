@@ -1,91 +1,36 @@
-# 🔍 AIMurdle - AI Murder Mystery Web Game
+# AIMurdle host guide
 
-**AIMurdle** is a full-stack, team-based, browser AI murder mystery game inspired by *Murdle.com*. Multiple teams race against a synchronized live countdown timer to solve an AI-themed mystery ("The Ghost in the Model") while a host screen runs the real-time Admin Command Dashboard to manage the timer, observe live squad standings, and project the leaderboard.
+The case library starts empty. Only authenticated hosts can manage mysteries. MongoDB stores the cases and their answer keys. There is no case directory to maintain.
 
----
+## Prepare a game
 
-## 🌟 Technologies Used
+1. Open `/admin` and sign in with the configured host key.
+2. Choose **New case** or **Import JSON**. Import opens an editable copy with a new ID. Use [the JSON format](AGENTS.md#case-json) or export a previously saved case. Keep exports private because they include the answer key.
+3. Enter a title, story and victim name. Add suspect profiles, clues and at least one multiple-choice question. Select the correct choice beside each question.
+4. Use **Save case** for the library or **Save & assign to all** to select the case for waiting and future teams. The roster allows exceptions for individual waiting teams.
+5. Teams register at `/`. Start the round when everyone is ready. Registration closes when play begins.
+6. Select a case in the library and use **Release**, **Hide**, **Release all** or **Hide all**. The changes apply to all teams playing that case. Players see updates in Evidence on the next poll. Hiding a clue cannot undo what players have already seen or saved.
+7. End the round to reveal answers. Export results before resetting the lobby. Reset clears squads, scores and live overrides, preserving cases and their starting visibility. Saving edits also restores that case's starting visibility.
 
-- **Framework**: [Next.js 14](https://nextjs.org/) (App Router, TypeScript)
-- **Styling**: [Tailwind CSS](https://tailwindcss.com/) (Custom Cyberpunk Dark Theme, Scanline Overlays, Neon Utilities)
-- **Database**: [Mongoose](https://mongoosejs.com/) (MongoDB Atlas with zero-config in-memory fallback for local demos)
-- **State & Polling**: [SWR](https://swr.vercel.app/) (Real-time automatic polling)
-- **Icons**: [Lucide React](https://lucide.dev/)
-- **Effects**: `canvas-confetti` (Victory reveal animations)
+Hosts can change stories and answers while the lobby is waiting. During play, use the live clue controls. Each question has equal weight within 750 base points. The speed bonus adds up to 250 points.
 
----
+## Image clues
 
-## 📁 Project Structure
+Use the Clues tab to upload a PNG, JPEG or WebP up to 3 MB. Give it a title and optionally add a description or text clue. New clues and imports without a visibility setting start hidden. Uncheck the hold option to make a clue visible at the start.
 
-```text
-aimurdle/
-├── app/
-│   ├── layout.tsx                     <- Global Cyberpunk Root Layout & Fonts
-│   ├── page.tsx                       <- Landing Page (Squad Entry & Admin Modal)
-│   ├── game/
-│   │   └── page.tsx                   <- Team Investigation Terminal (Case, Evidence, Suspects, Notebook, Timer)
-│   ├── submitted/
-│   │   └── page.tsx                   <- Lock Screen / Live Host Reveal Polling Page
-│   ├── admin/
-│   │   └── page.tsx                   <- ⭐ Real-Time Host Admin Command Dashboard
-│   └── api/
-│       ├── cases/[caseId]/route.ts    <- Public Case File API (Strips correct answer key)
-│       ├── submissions/route.ts       <- Team Submission & Server Scoring API
-│       ├── config/route.ts            <- Public Live Timer & Game State API
-│       └── admin/
-│           ├── submissions/route.ts   <- Protected Admin API (Leaderboard / Team Delete / Wipe)
-│           └── config/route.ts        <- Protected Admin API (Start, Pause, Reset, Adjust Timer, Reveal)
-├── docs/
-│   ├── README.md                      <- Project Overview & Guide
-│   ├── AGENTS.md                      <- AI Agent Architecture & Conventions Guide
-│   └── MEMORY.md                      <- Project Context & Historical Decision Log
-├── models/
-│   ├── Submission.ts                  <- Mongoose Team Submission Schema
-│   └── GameConfig.ts                  <- Mongoose Global Game Config Schema
-├── lib/
-│   ├── mongodb.ts                     <- Serverless MongoDB connection pool + Fallback Memory Store
-│   └── admin-auth.ts                  <- Admin Access Password verification helper
-├── data/
-│   └── cases/
-│       └── ghost-in-the-model.json    <- Master Case File (Contains Narrative, Suspects, Evidence, Answer Key)
-└── .env                               <- Local Environment Variables
-```
+Images go to MongoDB by default. To use [signed Cloudinary uploads](https://cloudinary.com/documentation/authentication_signatures), configure all three server-only environment variables and restart the server.
 
----
+- `CLOUDINARY_CLOUD_NAME`
+- `CLOUDINARY_API_KEY`
+- `CLOUDINARY_API_SECRET`
 
-## 🎮 Game Experience & Features
+New Cloudinary clue uploads use the top-level `aimurdle` folder in the configured environment. The server signs and sends `asset_folder=aimurdle` for Dynamic folders. Folder membership is independent of the delivery URL. Existing assets and stored references are unchanged.
 
-### 1. Squad Join (`/`)
-- Teams enter their **Team Name** and pick a **Squad Emblem** (🔍, 💻, 🧠, 🛡️, ⚡).
-- Entry instantly registers the squad and updates the Host Command Dashboard roster.
+Run `node --experimental-strip-types --test tests/cloudinary-upload.test.mjs` on Node 24 to verify the upload form and signature offline. The tests use synthetic inputs and require no environment settings.
 
-### 2. Case Investigation (`/game`)
-- **Case Dossier**: Murder of Chief AI Scientist Dr. Evan Vance inside NeuraCore's liquid-cooled Quantum-LLM cleanroom.
-- **4 Suspect Files**: Dr. Aris Thorne (Rival Architect), Maya Lin (Whistleblower), Cipher-9 (Autonomous AI Agent), Vance Sterling (VC Investor).
-- **Evidence Locker**: Thermal telemetry dumps, Git commit logs, voice acoustic logs, agent sandbox telemetry, financial ledgers.
-- **Investigator Scratchpad**: Persistent note-taking tab.
-- **Synchronized Live Timer**: Countdown timer synced with host master timer.
+Never put these in client code or use a NEXT_PUBLIC prefix. Partial configuration blocks uploads. Cloudinary stores standard image assets and the app proxies delivery after checking the team and release state. Anyone with the provider's direct asset URL can access that asset. Use MongoDB for clues requiring access checks on every request.
 
-### 3. Victim Box / Final Deduction Terminal
-- 4 Mystery Questions:
-  1. *Who killed Dr. Vance?* (Killer)
-  2. *What weapon/vector was used?* (Liquid Nitrogen Flush)
-  3. *What was the primary motive?* (Patent Theft & Co-Author Erasure)
-  4. *Which key evidence log proves forced remote access?* (Git Commit #4092)
-- Server-side deduction scoring: Base Points + Speed Bonus multiplier.
-
-### 4. Lock Screen & Victory Reveal (`/submitted`)
-- Displays sealed deduction summary and live indicator: *"Awaiting Host Master Reveal..."*.
-- Host unlock triggers score breakdown, ranking, solution comparison, and victory confetti!
-
-### 5. Host Admin Command Dashboard (`/admin`)
-- Protected by the required `ADMIN_PASSWORD` environment variable.
-- **Live Leaderboard**: Real-time ranking with score, correct count, and time taken.
-- **Projector Presentation View**: Fullscreen presentation display optimized for room projection.
-- **Timer Controls**: Start, Pause, Reset, +5m, -5m.
-- **Round Management**: Force submit squad, delete team, wipe all data for fresh round, export CSV.
-
----
+Uploads are stored immediately. Removing a reference or cancelling an edit leaves the uploaded asset in storage. JSON exports contain image IDs, so moving to another database requires reattaching the images. The JSON import limit is 1 MB.
 
 ## ⚙️ Environment Variables (`.env`)
 

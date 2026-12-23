@@ -97,9 +97,9 @@ Buttons do not use subtle fades or gentle scale transforms. Instead, they replic
 
 ### A. Landing Page (`app/page.tsx`)
 1. **Newspaper Booklet Masthead**:
-   - Case metadata ticker (`VOL. 1 // CASE #092`, `THE DAILY MYSTERY DOSSIER`).
+   - Case metadata ticker (`INVESTIGATIONS`, `THE DAILY MYSTERY DOSSIER`).
    - Host Login toggle button (`[ HOST LOGIN ]`).
-   - Heavy title banner (`MURDLE // SOLVE THE MURDER IN THE MODEL`).
+   - Heavy title banner (`MURDLE // SOLVE THE MURDER MYSTERY`).
 2. **Crime Scene Report Box**:
    - `#24211a` dark aged amber background with `3px` ivory border.
    - `#ff4d6d` section title with case briefing summary.
@@ -108,7 +108,7 @@ Buttons do not use subtle fades or gentle scale transforms. Instead, they replic
    - Vector squad emblem grid with category filter buttons (`ALL`, `DETECTIVE`, `TECH`, `TACTICAL`, `CYBER`).
    - Active emblem highlighted in Blood Crimson (`#d90429`).
 4. **Primary Action**:
-   - `START INVESTIGATION` block button triggering deterministic random case allotment (`/api/cases/random`).
+   - `START INVESTIGATION` block button registers the team for the case selected by the host.
 
 ### B. Investigation Console (`app/game/page.tsx`)
 1. **Masthead & Chronometer**:
@@ -122,7 +122,7 @@ Buttons do not use subtle fades or gentle scale transforms. Instead, they replic
    - Square avatar portrait boxes.
    - Alibi vs. Motive breakdown tables.
 4. **Evidence Locker**:
-   - Filter tags (`ALL`, `PHYSICAL`, `DIGITAL`, `TESTIMONY`).
+   - Filter tags come from released text and image clues.
    - ASCII simulated audio waveform intercepts (`||||!||!||||!||`).
 5. **Detective Notebook**:
    - Manila lined scratchpad autosaving to `localStorage` per team name.

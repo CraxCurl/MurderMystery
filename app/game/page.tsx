@@ -100,7 +100,6 @@ function GameContent() {
       return res.json();
     });
 
-  const { data: caseRes } = useSWR("/api/cases/ghost-in-the-model", fetcher);
   const { data: configRes } = useSWR("/api/config", fetcher, { refreshInterval: 2000 });
   const { data: teamSubRes, error: teamSubError } = useSWR(
     teamToken ? ["/api/submissions", teamToken] : null,
@@ -108,7 +107,11 @@ function GameContent() {
     { refreshInterval: 2000 }
   );
 
-  const caseData = teamSubRes?.caseData || caseRes?.case;
+  const caseData = teamSubRes?.caseData;
+  useEffect(() => {
+    if (selectedEvidenceTag !== "ALL" && !caseData?.evidence?.some((e: any) => e.tag === selectedEvidenceTag))
+      setSelectedEvidenceTag("ALL");
+  }, [caseData, selectedEvidenceTag]);
   const gameConfig = configRes?.config;
   const teamSubmission = teamSubRes?.submission;
   const globalRoundStatus = teamSubRes?.roundStatus || gameConfig?.roundStatus || "waiting";
@@ -228,7 +231,7 @@ function GameContent() {
           teamName,
           squadBadge,
           answers,
-          caseId: "ghost-in-the-model",
+          caseId: teamSubmission?.caseId,
           timeTakenSeconds,
           teamToken,
         }),
@@ -317,7 +320,7 @@ function GameContent() {
     );
   }
 
-  const questionsCount = caseData.questions?.length || 3;
+  const questionsCount = caseData.questions?.length || 0;
   const answeredCount = Object.keys(answers).length;
 
   return (
@@ -332,7 +335,7 @@ function GameContent() {
             </div>
             <div>
               <div className="text-[10px] uppercase font-bold text-[#6b7280]">
-                CASE #092 // UNIT
+                {caseData.title} // UNIT
               </div>
               <div className="text-xs font-bold uppercase text-black truncate max-w-[160px] sm:max-w-[220px]">
                 {teamName || "ANONYMOUS SLEUTH"}
@@ -438,7 +441,7 @@ function GameContent() {
                 <span className="font-bold text-[#A30B37] uppercase block mb-1">
                   [ INCIDENT SUMMARY ]
                 </span>
-                "{caseData.summary}"
+                <span className="whitespace-pre-wrap">{caseData.summary}</span>
               </div>
 
               {/* Victim Information Docket */}
@@ -498,7 +501,7 @@ function GameContent() {
           {activeTab === "suspects" && (
             <div className="space-y-4">
               <div className="border-b-2 border-black pb-2 flex justify-between items-center text-xs font-bold uppercase">
-                <span>[ 4 PRIME SUSPECTS ]</span>
+                <span>[ {caseData.suspects.length} PRIME SUSPECTS ]</span>
                 <span className="text-[#6b7280] text-[10px]">CLICK CARD TO INSPECT</span>
               </div>
 
@@ -560,9 +563,10 @@ function GameContent() {
           {/* Tab 3: Evidence Locker */}
           {activeTab === "evidence" && (
             <div className="space-y-4">
+              {!caseData.evidence.length && <p role="status" className="p-4 text-xs bg-[#fff5e2] border border-black">No clues released yet. New clues will appear here automatically.</p>}
               {/* Category Pills */}
               <div className="flex space-x-1 overflow-x-auto pb-2 border-b-2 border-black">
-                {["ALL", "Telemetry", "Git Logs", "Audio Log", "Agent Sandbox", "Audit"].map((tag) => (
+                {Array.from(new Set<string>(["ALL", ...caseData.evidence.map((e: any) => e.tag)])).map((tag) => (
                   <button
                     key={tag}
                     onClick={() => setSelectedEvidenceTag(tag)}
@@ -607,9 +611,13 @@ function GameContent() {
                           </div>
                         )}
 
-                        <pre className="p-3 bg-[#fbfbf9] border border-black text-xs font-mono text-black whitespace-pre-wrap leading-relaxed overflow-x-auto">
+                        {ev.imageUrl && <a href={ev.imageUrl} target="_blank" rel="noreferrer" className="block mb-2">
+                          <img className="w-full max-h-96 object-contain border border-black" src={ev.imageUrl} alt={ev.alt || ev.title}/>
+                          <span className="text-xs font-bold underline">Open full image</span>
+                        </a>}
+                        {ev.content && <pre className="p-3 bg-[#fbfbf9] border border-black text-xs font-mono text-black whitespace-pre-wrap leading-relaxed overflow-x-auto">
                           {ev.content}
-                        </pre>
+                        </pre>}
                       </div>
                     );
                   })}
@@ -652,7 +660,7 @@ function GameContent() {
                   [ FILE SWORN ACCUSATION ]
                 </h2>
                 <p className="text-[11px] text-[#6b7280] uppercase">
-                  Identify the killer, weapon vector, motive, and key evidence.
+                  Choose one answer for each question.
                 </p>
               </div>
               <button
@@ -670,7 +678,7 @@ function GameContent() {
                   <div className="flex justify-between items-center border-b border-black pb-1.5">
                     <h3 className="text-xs font-black uppercase text-black">{q.label}</h3>
                     <span className="text-[10px] font-bold text-[#A30B37]">
-                      {q.points || 250} PTS
+                      {Number((750 / questionsCount).toFixed(2))} PTS
                     </span>
                   </div>
 

@@ -9,7 +9,7 @@ This file records historical decisions, system context, scoring mechanics, and a
 - **Project Name**: AIMurdle
 - **Concept**: Team-based AI Murder Mystery web game inspired by *Murdle.com*.
 - **Tech Stack**: Next.js 14 App Router, TypeScript, Tailwind CSS, Lucide Icons, Mongoose (MongoDB Atlas), SWR, Canvas-Confetti.
-- **Master Case File**: `data/cases/ghost-in-the-model.json` ("The Ghost in the Model").
+- The admin-managed MongoDB case library starts empty.
 
 ---
 
@@ -22,34 +22,10 @@ This file records historical decisions, system context, scoring mechanics, and a
 - **Gotcha**: Using `useSearchParams()` directly in Client Components during static site compilation causes `missing-suspense-with-csr-bailout` build errors.
 - **Fix**: Factored the inner logic into `GameContent()` and `SubmittedContent()`, exporting outer components wrapped in `<Suspense fallback={...}>`.
 
-### 3. Master Answer Key Stripping (`app/api/cases/[caseId]/route.ts`)
-- **Security Rule**: The case dossier JSON file contains `answerKey`. To prevent players from viewing network requests in Chrome DevTools to cheat, `/api/cases/[caseId]` destructures and removes `answerKey` before sending JSON to the client.
-- Final scoring is strictly computed server-side in `app/api/submissions/route.ts`.
+### 3. Case delivery
 
-### 4. Scoring Formula & Speed Bonus
-- **Base Question Points**:
-  - Q1 (Killer): 350 PTS
-  - Q2 (Attack Vector): 250 PTS
-  - Q3 (Primary Motive): 250 PTS
-  - Q4 (Key Evidence): 150 PTS
-  - *Max Base Points*: 1000 PTS
-- **Speed Bonus Formula**:
-  $$\text{Speed Bonus} = \max\left(0, \left\lfloor \frac{\text{Remaining Seconds}}{\text{Total Seconds}} \times 250 \right\rfloor\right)$$
-- Teams that submit correctly earlier receive up to 250 extra bonus points!
+The admin API owns mystery content. Players receive their assignment through the authenticated submissions endpoint. Only released clues are serialized and the answer key is withheld until reveal. Live visibility overrides belong to the round configuration.
 
----
+### 4. Scoring
 
-## 🔐 Credentials & Environment Log
-
-- **Local Environment File**: `.env`
-- **Admin Password**: Must be configured through `ADMIN_PASSWORD`; no default is permitted.
-- **MongoDB URI**: Must be configured through `MONGODB_URI` for MongoDB Atlas.
-
----
-
-## 🕵️ Master Case Solution Quick Reference ("The Ghost in the Model")
-
-- **Killer**: `Dr. Aris Thorne` (Lead Neural Architect)
-- **Vector / Weapon**: `Liquid Nitrogen Safety Overdrive Flush`
-- **Motive**: `Patent Theft & Co-Author Erasure`
-- **Key Evidence**: `Git Commit #4092 script modification`
+The server rounds 750 times the fraction of correct answers and adds up to 250 time bonus points. The maximum is 1,000.

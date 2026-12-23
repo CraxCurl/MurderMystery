@@ -16,6 +16,7 @@ declare global {
   var inMemoryStore: {
     config: {
       configKey: string;
+      releases?: import("./mystery").Releases;
       caseId: string;
       timerDurationMinutes: number;
       roundStatus: "waiting" | "active" | "ended";
@@ -58,12 +59,12 @@ if (!global.inMemoryStore) {
   global.inMemoryStore = {
     config: {
       configKey: "global",
-      caseId: "ghost-in-the-model",
+      caseId: "",
       timerDurationMinutes: 15,
       roundStatus: "waiting",
       roundStartedAt: null,
       answerKeyRevealed: false,
-      roundName: "Round 1 - NeuraCore AI Cleanroom",
+      roundName: "Round 1",
     },
     submissions: new Map(),
   };

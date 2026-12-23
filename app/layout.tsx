@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "MURDLE: Solve The Murder in the Model",
+  title: "MURDLE: Murder Mystery",
   description: "A team-based mystery booklet puzzle. Deduce who committed the murder, with what weapon, and what motive!",
 };
 

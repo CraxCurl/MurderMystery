@@ -25,7 +25,7 @@ export interface ISubmission extends Document {
 const SubmissionSchema: Schema<ISubmission> = new Schema(
   {
     teamName: { type: String, required: true, trim: true, unique: true },
-    caseId: { type: String, required: true, default: "ghost-in-the-model" },
+    caseId: { type: String, required: true },
     squadBadge: { type: String, default: "search" },
     teamToken: { type: String, required: true },
     assignedQuestionIndex: { type: Number, default: 0 },

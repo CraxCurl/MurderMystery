@@ -2,143 +2,80 @@ import { NextRequest, NextResponse } from "next/server";
 import { verifyAdminAuth } from "@/lib/admin-auth";
 import { connectToDatabase, getInMemoryStore } from "@/lib/mongodb";
 import GameConfig from "@/models/GameConfig";
-import path from "path";
-import fs from "fs/promises";
+import Submission from "@/models/Submission";
+import { caseList, currentConfig, loadCase, saveCase, readImage } from "@/lib/cases";
+import { validateCase } from "@/lib/mystery";
 
 export const dynamic = "force-dynamic";
-
+const fail = (error: string, status = 400) => NextResponse.json({ success: false, error }, { status });
 
 export async function GET(request: NextRequest) {
+  if (!verifyAdminAuth(request)) return fail("Unauthorized", 401);
   try {
-    if (!verifyAdminAuth(request)) {
-      return NextResponse.json({ success: false, error: "Unauthorized. Invalid Admin Access Key." }, { status: 401 });
-    }
-
-    const casesDir = path.join(process.cwd(), "data", "cases");
-    await fs.mkdir(casesDir, { recursive: true });
-    const files = await fs.readdir(casesDir);
-
-    const caseFiles: any[] = [];
-    for (const file of files) {
-      if (file.endsWith(".json")) {
-        try {
-          const content = await fs.readFile(path.join(casesDir, file), "utf-8");
-          const json = JSON.parse(content);
-          caseFiles.push({
-            id: json.id || file.replace(".json", ""),
-            title: json.title || file,
-            subtitle: json.subtitle || "",
-            difficulty: json.difficulty || "INTERMEDIATE",
-            suspectsCount: json.suspects?.length || 0,
-            evidenceCount: json.evidence?.length || 0,
-            questionsCount: json.questions?.length || 0,
-            fileName: file,
-          });
-        } catch (e) {
-          console.warn(`Failed to parse case file ${file}:`, e);
-        }
-      }
-    }
-
-    // Get active case
-    let activeCaseId = "ghost-in-the-model";
-    const { isConnected } = await connectToDatabase();
-    if (isConnected) {
-      const cfg = await GameConfig.findOne({ configKey: "global" });
-      if (cfg?.caseId) activeCaseId = cfg.caseId;
-    } else {
-      const memory = getInMemoryStore();
-      activeCaseId = memory.config.caseId;
-    }
-
+    const config = await currentConfig();
     return NextResponse.json({
-      success: true,
-      cases: caseFiles,
-      activeCaseId,
-    });
-  } catch (error: any) {
-    return NextResponse.json({ success: false, error: error.message || "Failed to list cases." }, { status: 500 });
+      success: true, cases: await caseList(), releases: config.releases || {},
+      activeCaseId: config.caseId,
+      storage: process.env.CLOUDINARY_CLOUD_NAME ? "Cloudinary" :
+        (await connectToDatabase()).isConnected ? "MongoDB" : "Demo memory",
+    }, { headers: { "Cache-Control": "private, no-store" } });
+  } catch {
+    return fail("Could not load the case library.", 500);
   }
 }
 
 export async function POST(request: NextRequest) {
+  if (!verifyAdminAuth(request)) return fail("Unauthorized", 401);
   try {
-    if (!verifyAdminAuth(request)) {
-      return NextResponse.json({ success: false, error: "Unauthorized. Invalid Admin Access Key." }, { status: 401 });
-    }
+    if (Number(request.headers.get("content-length")) > 1024 * 1024) return fail("Case JSON exceeds 1 MB.", 413);
+    const { action, caseId, caseJson, clueId, release, setActiveImmediately } = await request.json();
+    const config = await currentConfig();
+    const { isConnected } = await connectToDatabase();
+    const filter = { configKey: "global" };
 
-    const body = await request.json();
-    const { action, caseId, caseJson } = body;
-
-    // Action 1: Set Active Case
-    if (action === "set_active") {
-      if (!caseId) {
-        return NextResponse.json({ success: false, error: "caseId is required." }, { status: 400 });
-      }
-
-      const { isConnected } = await connectToDatabase();
+    if (action === "release") {
+      const story = await loadCase(caseId);
+      const clues = story.evidence.filter(e => !clueId || e.id === clueId);
+      if (!clues.length || typeof release !== "boolean") return fail("Choose a valid clue.");
+      const key = "c_" + story.id;
+      const changes = Object.fromEntries(clues.map(e => ["e_" + e.id, release]));
       if (isConnected) {
-        let cfg = await GameConfig.findOne({ configKey: "global" });
-        if (!cfg) {
-          cfg = new GameConfig({ configKey: "global" });
-        }
-        cfg.caseId = caseId;
-        await cfg.save();
+        const fields = Object.fromEntries(Object.entries(changes).map(([id, value]) => ["releases." + key + "." + id, value]));
+        await GameConfig.updateOne(filter, { $set: fields });
       } else {
-        const memory = getInMemoryStore();
-        memory.config.caseId = caseId;
+        config.releases ??= {};
+        config.releases[key] = { ...config.releases[key], ...changes };
       }
-
-      return NextResponse.json({ success: true, message: `Active mystery case switched to '${caseId}'.` });
+      return NextResponse.json({ success: true });
     }
 
-    // Action 2: Upload / Save New JSON Case
-    if (action === "upload" || action === "save") {
-      if (!caseJson || typeof caseJson !== "object") {
-        return NextResponse.json({ success: false, error: "Valid JSON case object is required." }, { status: 400 });
+    if (config.roundStatus !== "waiting") return fail("Reset the lobby before changing the story or assignments.", 409);
+    const saving = action === "upload" || action === "save";
+    if (saving) {
+      const error = validateCase(caseJson);
+      if (error) return fail(error);
+      for (const clue of caseJson.evidence) {
+        if (clue.imageId && !await readImage(clue.imageId)) return fail("Upload the missing clue image again.");
       }
+      await saveCase(caseJson);
+      const key = "c_" + caseJson.id;
+      if (isConnected) await GameConfig.updateOne(filter, { $unset: { ["releases." + key]: 1 } });
+      else if (config.releases) delete config.releases[key];
+      if (!setActiveImmediately) return NextResponse.json({ success: true, caseId: caseJson.id });
+    } else if (action !== "set_active") return fail("Unknown action.");
 
-      // Validate JSON Case Schema
-      if (!caseJson.id || !caseJson.title || !caseJson.questions || !caseJson.answerKey) {
-        return NextResponse.json(
-          {
-            success: false,
-            error: "Invalid case format! Case JSON must include 'id', 'title', 'questions', and 'answerKey'.",
-          },
-          { status: 400 }
-        );
-      }
-
-      const caseSlug = caseJson.id.toLowerCase().replace(/[^a-z0-9-]/g, "-");
-      const casesDir = path.join(process.cwd(), "data", "cases");
-      await fs.mkdir(casesDir, { recursive: true });
-
-      const filePath = path.join(casesDir, `${caseSlug}.json`);
-      await fs.writeFile(filePath, JSON.stringify(caseJson, null, 2), "utf-8");
-
-      // Optionally set active immediately
-      if (body.setActiveImmediately) {
-        const { isConnected } = await connectToDatabase();
-        if (isConnected) {
-          let cfg = await GameConfig.findOne({ configKey: "global" });
-          if (!cfg) cfg = new GameConfig({ configKey: "global" });
-          cfg.caseId = caseSlug;
-          await cfg.save();
-        } else {
-          const memory = getInMemoryStore();
-          memory.config.caseId = caseSlug;
-        }
-      }
-
-      return NextResponse.json({
-        success: true,
-        message: `Case '${caseJson.title}' saved successfully as ${caseSlug}.json.`,
-        caseId: caseSlug,
+    const id = (await loadCase(saving ? caseJson.id : caseId)).id;
+    if (isConnected) {
+      await GameConfig.updateOne(filter, { $set: { caseId: id } });
+      await Submission.updateMany({ teamStatus: "waiting" }, { $set: { caseId: id } });
+    } else {
+      config.caseId = id;
+      getInMemoryStore().submissions.forEach(s => {
+        if (s.teamStatus === "waiting") s.caseId = id;
       });
     }
-
-    return NextResponse.json({ success: false, error: "Invalid action." }, { status: 400 });
-  } catch (error: any) {
-    return NextResponse.json({ success: false, error: error.message || "Failed to process case management action." }, { status: 500 });
+    return NextResponse.json({ success: true, caseId: id });
+  } catch {
+    return fail("Could not update the case. Reload the library and try again.", 500);
   }
 }
