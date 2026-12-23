@@ -18,21 +18,13 @@ Lobby updates use MongoDB transactions. Use Atlas or a replica set for persisten
 
 Use the Clues tab to upload a PNG, JPEG or WebP up to 3 MB. Give it a title and optionally add a description or text clue. New clues and imports without a visibility setting start hidden. Uncheck the hold option to make a clue visible at the start.
 
-Images go to MongoDB by default. To use [signed Cloudinary uploads](https://cloudinary.com/documentation/authentication_signatures), configure all three server-only environment variables and restart the server.
+The server stores image bytes in MongoDB. The isolated demo uses temporary memory. Only the host and teams with access to the released clue can fetch its image. Older records containing only an external link require re-uploading the original file in the Clues tab.
 
-- `CLOUDINARY_CLOUD_NAME`
-- `CLOUDINARY_API_KEY`
-- `CLOUDINARY_API_SECRET`
+Run `node --experimental-strip-types --test tests/*.test.mjs` on Node 24 to verify image handling offline.
 
-The server validates the file, converts it to a data URL and sends a signed request to Cloudinary. New Cloudinary clue uploads use the top-level `aimurdle` folder in the configured environment. The server signs and sends `asset_folder=aimurdle` for Dynamic folders. Folder membership is independent of the delivery URL. Existing assets and stored references are unchanged.
+Save the case within 24 hours to keep a new upload. Cancelling or replacing an unsaved upload discards it. MongoDB's TTL index expires abandoned uploads. When you save a case, the server deletes removed or replaced images only after their last reference disappears from the case library. Cancelling an edit keeps previously saved images intact.
 
-If Cloudinary reports HTTP 403, check **Settings → API Keys → ⋯ → View Access** for the key in the target environment. It needs permission to create assets in `aimurdle`. See [Cloudinary's role guide](https://cloudinary.com/documentation/dam_admin_role_management). Changing the app admin password will not grant upload access. If a Cloudinary upload fails, the app automatically saves the original bytes in MongoDB (memory in the isolated demo). The editor shows the storage location and a sanitized warning. Select the storage checkbox to skip Cloudinary for the rest of the edit. Images stored this way do not sync to Cloudinary later.
-
-Run `node --experimental-strip-types --test tests/*.test.mjs` on Node 24 to verify the upload form and signature offline. The tests use synthetic inputs and require no environment settings.
-
-Never put these in client code or use a NEXT_PUBLIC prefix. Partial configuration uses app storage and displays a warning. Cloudinary stores standard image assets and the app proxies delivery after checking the team and release state. Anyone with the provider's direct asset URL can access that asset. Use MongoDB for clues requiring access checks on every request.
-
-Uploads are stored immediately. Removing a reference or cancelling an edit leaves the uploaded asset in storage. JSON exports contain image IDs, so moving to another database requires reattaching the images. The JSON import limit is 1 MB.
+JSON exports contain image IDs only. Keep originals separately if you need to restore deleted images or move to another database. The JSON import limit is 1 MB.
 
 ## ⚙️ Environment Variables (`.env`)
 

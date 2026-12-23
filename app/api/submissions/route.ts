@@ -3,13 +3,10 @@ import { connectToDatabase, getInMemoryStore } from "@/lib/mongodb";
 import Submission from "@/models/Submission";
 import { clearSquadSessionCookie, getSquadSessionFromReq, setSquadSessionCookie } from "@/lib/session";
 import { loadCase, publicCase, currentConfig } from "@/lib/cases";
-import { normalizeAnswer as normalizeString, baseScore } from "@/lib/mystery";
+import { gradeSubmission } from "@/lib/mystery";
 import { updateLobby } from "@/lib/lobby";
 
 export const dynamic = "force-dynamic";
-
-// Scoring constants — max possible = 1000
-const MAX_TIME_BONUS = 250;    // 250 time bonus → total cap 1000
 
 // Helper to fetch sorted leaderboard
 async function getLeaderboardList() {
@@ -138,7 +135,8 @@ export async function POST(request: NextRequest) {
     const body = await request.json();
     const session = getSquadSessionFromReq(request);
 
-    const { action, squadBadge, answers, timeTakenSeconds = 0 } = body;
+    const receivedAt = Date.now();
+    const { action, squadBadge, answers } = body;
     let teamName = body.teamName || session?.teamName;
     let teamToken = body.teamToken || request.headers.get("x-team-token") || session?.teamToken;
 
@@ -151,6 +149,9 @@ export async function POST(request: NextRequest) {
 
     // ── JOIN ──────────────────────────────────────────────────────────────
     if (action === "join") {
+      if (trimmedTeam.length > 30 || /[\x00-\x1f\x7f]/.test(trimmedTeam) ||
+          (squadBadge != null && (typeof squadBadge !== "string" || squadBadge.length > 64)))
+        return NextResponse.json({ success: false, error: "Invalid team name or badge." }, { status: 400 });
       const existing = isConnected
         ? await Submission.findOne({ teamName: trimmedTeam }).collation({ locale: "en", strength: 2 })
         : getInMemoryStore().submissions.get(trimmedTeam.toLowerCase());
@@ -174,99 +175,37 @@ export async function POST(request: NextRequest) {
 
     // ── SUBMIT ────────────────────────────────────────────────────────────
     if (action === "submit") {
-      if (!answers || typeof answers !== "object") {
+      if (!answers || Array.isArray(answers) || typeof answers !== "object") {
         return NextResponse.json({ success: false, error: "Answers payload is required." }, { status: 400 });
       }
       if (!teamToken) {
         return NextResponse.json({ success: false, error: "Unauthorized: Missing team security token." }, { status: 401 });
       }
 
-      if (isConnected) {
-        const submission = await Submission.findOne({ teamName: trimmedTeam }).collation({ locale: "en", strength: 2 });
-        if (!submission) return NextResponse.json({ success: false, error: "Squad not found." }, { status: 404 });
-        if (submission.teamToken !== teamToken) return NextResponse.json({ success: false, error: "Unauthorized." }, { status: 401 });
+      const key = trimmedTeam.toLowerCase();
+      const submission = isConnected
+        ? await Submission.findOne({ teamName: trimmedTeam }).collation({ locale: "en", strength: 2 })
+        : getInMemoryStore().submissions.get(key);
+      if (!submission) return NextResponse.json({ success: false, error: "Squad not found." }, { status: 404 });
+      if (submission.teamToken !== teamToken) return NextResponse.json({ success: false, error: "Unauthorized." }, { status: 401 });
 
-        const config = await currentConfig();
-        if (config.roundStatus !== "active" || submission.teamStatus !== "active") {
-          return NextResponse.json(
-            { success: false, error: "The host has not started this round, or it has already ended." },
-            { status: 409 }
-          );
-        }
-        const caseData = await loadCase(submission.caseId);
-        const questions: Array<{ id: string }> = caseData.questions || [];
-        const answerKey: Record<string, string> = caseData.answerKey || {};
-
-        let correctCount = 0;
-        questions.forEach((q) => {
-          const teamAns = normalizeString(answers[q.id]);
-          const correctAns = normalizeString(answerKey[q.id]);
-          if (teamAns && correctAns && teamAns === correctAns) {
-            correctCount++;
-          }
-        });
-
-        const basePoints = baseScore(correctCount, questions.length);
-        const totalRoundSeconds = config.timerDurationMinutes * 60;
-        const timeBonus = correctCount > 0
-          ? Math.floor((Math.max(0, totalRoundSeconds - timeTakenSeconds) / totalRoundSeconds) * MAX_TIME_BONUS)
-          : 0;
-        const totalScore = Math.min(1000, basePoints + timeBonus);
-
-        submission.answers = answers;
-        submission.score = totalScore;
-        submission.breakdown = { correctCount, totalQuestions: questions.length, basePoints, timeBonus };
-        submission.timeTakenSeconds = timeTakenSeconds;
-        submission.isSubmitted = true;
-        submission.teamStatus = "submitted";
-        submission.submittedAt = new Date();
-        await submission.save();
-
-        return NextResponse.json({ success: true, message: "Answers recorded.", submission });
-      } else {
-        const memory = getInMemoryStore();
-        const key = trimmedTeam.toLowerCase();
-        const submission = memory.submissions.get(key);
-        if (!submission) return NextResponse.json({ success: false, error: "Squad not found." }, { status: 404 });
-        if (submission.teamToken !== teamToken) return NextResponse.json({ success: false, error: "Unauthorized." }, { status: 401 });
-
-        const cfg = memory.config;
-        if (cfg.roundStatus !== "active" || submission.teamStatus !== "active") {
-          return NextResponse.json(
-            { success: false, error: "The host has not started this round, or it has already ended." },
-            { status: 409 }
-          );
-        }
-        const caseData = await loadCase(submission.caseId);
-        const questions: Array<{ id: string }> = caseData.questions || [];
-        const answerKey: Record<string, string> = caseData.answerKey || {};
-
-        let correctCount = 0;
-        questions.forEach((q) => {
-          const teamAns = normalizeString(answers[q.id]);
-          const correctAns = normalizeString(answerKey[q.id]);
-          if (teamAns && correctAns && teamAns === correctAns) {
-            correctCount++;
-          }
-        });
-
-        const basePoints = baseScore(correctCount, questions.length);
-        const totalRoundSeconds = (cfg.timerDurationMinutes || 15) * 60;
-        const timeBonus = correctCount > 0
-          ? Math.floor((Math.max(0, totalRoundSeconds - timeTakenSeconds) / totalRoundSeconds) * MAX_TIME_BONUS)
-          : 0;
-
-        submission.answers = answers;
-        submission.score = Math.min(1000, basePoints + timeBonus);
-        submission.breakdown = { correctCount, totalQuestions: questions.length, basePoints, timeBonus };
-        submission.timeTakenSeconds = timeTakenSeconds;
-        submission.isSubmitted = true;
-        submission.teamStatus = "submitted";
-        submission.submittedAt = new Date().toISOString();
-        memory.submissions.set(key, submission);
-
-        return NextResponse.json({ success: true, message: "Answers recorded.", submission });
+      const closed = () => NextResponse.json({ success: false, error: "Round closed or answers already recorded." }, { status: 409 });
+      const config = await currentConfig();
+      if (config.roundStatus !== "active" || submission.teamStatus !== "active" || submission.isSubmitted) return closed();
+      const story = await loadCase(submission.caseId);
+      const grade = gradeSubmission(story, answers, config.roundStartedAt, config.timerDurationMinutes, receivedAt);
+      if ("error" in grade) return NextResponse.json({ success: false, error: grade.error }, { status: grade.status });
+      const update = { ...grade, answers, teamStatus: "submitted", isSubmitted: true, submittedAt: new Date(receivedAt).toISOString() };
+      if (isConnected && "_id" in submission) {
+        const saved = await Submission.findOneAndUpdate(
+          { _id: submission._id, teamStatus: "active", isSubmitted: false },
+          { $set: update }, { new: true });
+        if (!saved) return closed();
+        return NextResponse.json({ success: true, message: "Answers recorded.", submission: saved });
       }
+      if (getInMemoryStore().submissions.get(key) !== submission || submission.teamStatus !== "active" || submission.isSubmitted) return closed();
+      Object.assign(submission, update);
+      return NextResponse.json({ success: true, message: "Answers recorded.", submission });
     }
 
     return NextResponse.json({ success: false, error: "Invalid action." }, { status: 400 });

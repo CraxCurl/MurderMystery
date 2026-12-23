@@ -11,11 +11,37 @@ type Change =
   | { action: "join"; teamName: string; squadBadge: string }
   | { action: "save"; story: Mystery }
   | { action: "swap"; teamName: string; caseId: string }
+  | { action: "end_round" }
+  | { action: "reset_round" }
   | { action: "start" };
 
 type Result = { error: string } | { success: true; caseId?: string; teamToken?: string };
 
 async function applyChange(change: Change, session?: ClientSession): Promise<Result> {
+  if (change.action === "reset_round" || change.action === "end_round") {
+    const reset = change.action === "reset_round";
+    const patch = reset
+      ? { roundStatus: "waiting", roundStartedAt: null, releases: {}, answerKeyRevealed: false }
+      : { roundStatus: "ended", answerKeyRevealed: true };
+    const error = "Only an active round can be ended.";
+    if (session) {
+      const result = await GameConfig.updateOne({ configKey: "global", ...(!reset && { roundStatus: "active" }) },
+        { $set: patch, $inc: { lobbyRevision: 1 } }, { session });
+      if (!result.matchedCount) return { error };
+      if (reset) await Submission.deleteMany({}, { session });
+      else await Submission.updateMany({ teamStatus: { $in: ["waiting", "active"] } },
+        { $set: { teamStatus: "ended" } }, { session });
+    } else {
+      const memory = getInMemoryStore();
+      if (!reset && memory.config.roundStatus !== "active") return { error };
+      Object.assign(memory.config, patch);
+      if (reset) memory.submissions.clear();
+      else memory.submissions.forEach(team => {
+        if (!team.isSubmitted) team.teamStatus = "ended";
+      });
+    }
+    return { success: true };
+  }
   // Write first so MongoDB retries concurrent joins against the latest roster.
   const config = session
     ? await GameConfig.findOneAndUpdate({ configKey: "global", roundStatus: "waiting" },
@@ -30,7 +56,7 @@ async function applyChange(change: Change, session?: ClientSession): Promise<Res
     ? teams.findIndex(t => t.teamName.toLowerCase() === change.teamName.toLowerCase()) : -1;
   if (change.action === "join" && index !== -1) return { error: "Team name already taken." };
   if (change.action === "save") {
-    await saveCase(change.story, session);
+    if (!await saveCase(change.story, session)) return { error: "A clue image is missing or expired. Please re-upload it." };
     const key = "c_" + change.story.id;
     if (session) await GameConfig.updateOne({ configKey: "global" }, { $unset: { ["releases." + key]: 1 } }, { session });
     else if (config.releases) delete config.releases[key];

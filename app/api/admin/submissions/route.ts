@@ -49,16 +49,6 @@ export async function DELETE(request: NextRequest) {
 
     const { isConnected } = await connectToDatabase();
 
-    if (action === "wipe_all") {
-      if (isConnected) {
-        await Submission.deleteMany({});
-      } else {
-        const memory = getInMemoryStore();
-        memory.submissions.clear();
-      }
-      return NextResponse.json({ success: true, message: "All team submissions wiped for fresh round." });
-    }
-
     if (action === "delete_team") {
       if (!teamName) {
         return NextResponse.json({ success: false, error: "Missing teamName." }, { status: 400 });
@@ -76,27 +66,22 @@ export async function DELETE(request: NextRequest) {
       if (!teamName) {
         return NextResponse.json({ success: false, error: "Missing teamName." }, { status: 400 });
       }
+      const conflict = () => NextResponse.json({ success: false, error: "Only an active, unsubmitted team can be closed." }, { status: 409 });
+      const update = { isSubmitted: true, teamStatus: "submitted", submittedAt: new Date().toISOString() };
       if (isConnected) {
-        const sub = await Submission.findOne({ teamName: teamName.trim() });
-        if (sub) {
-          sub.isSubmitted = true;
-          sub.submittedAt = new Date();
-          await sub.save();
-        }
+        const result = await Submission.updateOne({ teamName: teamName.trim(), teamStatus: "active", isSubmitted: false }, { $set: update });
+        if (!result.matchedCount) return conflict();
       } else {
-        const memory = getInMemoryStore();
-        const sub = memory.submissions.get(teamName.trim().toLowerCase());
-        if (sub) {
-          sub.isSubmitted = true;
-          sub.submittedAt = new Date().toISOString();
-        }
+        const sub = getInMemoryStore().submissions.get(teamName.trim().toLowerCase());
+        if (!sub || sub.teamStatus !== "active" || sub.isSubmitted) return conflict();
+        Object.assign(sub, update);
       }
       return NextResponse.json({ success: true, message: `Team '${teamName}' round ended by host.` });
     }
 
     return NextResponse.json({ success: false, error: "Invalid delete action." }, { status: 400 });
   } catch (error: any) {
-    return NextResponse.json({ success: false, error: error.message || "Failed to modify submissions." }, { status: 500 });
+    return NextResponse.json({ success: false, error: "Failed to modify submissions." }, { status: 500 });
   }
 }
 

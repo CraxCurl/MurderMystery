@@ -73,20 +73,7 @@ function GameContent() {
     setSquadBadge(badge);
     setTeamToken(token);
 
-    // Load saved notebook
-    const savedNotes = localStorage.getItem(`aimurdle_notebook_${name}`);
-    if (savedNotes) {
-      setNotes(savedNotes);
-    }
   }, [teamNameFromQuery]);
-
-  // Save Notebook changes
-  const handleNotesChange = (text: string) => {
-    setNotes(text);
-    if (teamName) {
-      localStorage.setItem(`aimurdle_notebook_${teamName}`, text);
-    }
-  };
 
   // SWR Hooks with security headers
   const fetcherWithAuth = (url: string, token: string) =>
@@ -122,6 +109,33 @@ function GameContent() {
       ? "ended"
       : globalRoundStatus;
   const roundStartedAt = teamSubRes?.roundStartedAt || gameConfig?.roundStartedAt;
+
+  const draftKey = teamSubmission?.teamStatus === "active" && !teamSubmission.isSubmitted
+    ? JSON.stringify(["aimurdle_draft", teamSubmission.teamName, teamSubmission.joinedAt, teamSubmission.caseId]) : "";
+  const [loadedDraft, setLoadedDraft] = useState("");
+  useEffect(() => {
+    if (!draftKey) return;
+    let draft;
+    try { draft = JSON.parse(sessionStorage.getItem(draftKey) || "{}"); } catch { /* Storage may be disabled. */ }
+    const restored: Record<string, string> = {};
+    for (const q of caseData?.questions || []) {
+      const choice = draft?.answers?.[q.id];
+      if (q.options.includes(choice)) restored[q.id] = choice;
+    }
+    setAnswers(restored);
+    setNotes(typeof draft?.notes === "string" ? draft.notes : "");
+    setLoadedDraft(draftKey);
+  }, [draftKey]);
+
+  useEffect(() => {
+    if (!loadedDraft) return;
+    try {
+      if (teamSubRes?.isRemoved || teamSubmission?.isSubmitted || teamSubmission?.teamStatus === "ended")
+        sessionStorage.removeItem(loadedDraft);
+      else if (draftKey === loadedDraft)
+        sessionStorage.setItem(draftKey, JSON.stringify({ answers, notes }));
+    } catch { /* Keep the game usable if storage is unavailable. */ }
+  }, [draftKey, loadedDraft, answers, notes, teamSubRes?.isRemoved, teamSubmission?.isSubmitted, teamSubmission?.teamStatus]);
 
   // Sync team metadata from submission response
   useEffect(() => {
@@ -183,22 +197,25 @@ function GameContent() {
     return () => clearInterval(interval);
   }, [roundStatus]);
 
-  // Auto-submit when timer reaches 00:00 or when round ends
   const [hasAutoSubmitted, setHasAutoSubmitted] = useState(false);
+  const [retryAt, setRetryAt] = useState(0);
+  useEffect(() => {
+    if (!retryAt) return;
+    const retry = window.setTimeout(() => setRetryAt(0), Math.max(0, retryAt - Date.now()));
+    return () => window.clearTimeout(retry);
+  }, [retryAt]);
 
   useEffect(() => {
-    if (
-      roundStatus === "active" &&
-      timeLeftSeconds <= 0 &&
-      !hasAutoSubmitted &&
-      !submitting &&
-      teamSubmission &&
-      !teamSubmission.isSubmitted
-    ) {
+    if (timeLeftSeconds > 0) {
+      setHasAutoSubmitted(false);
+      return;
+    }
+    if (roundStatus === "active" && draftKey && loadedDraft === draftKey &&
+        !hasAutoSubmitted && !submitting && !retryAt) {
       setHasAutoSubmitted(true);
       handleSubmitDeductions();
     }
-  }, [timeLeftSeconds, roundStatus, hasAutoSubmitted, submitting, teamSubmission]);
+  }, [timeLeftSeconds, roundStatus, hasAutoSubmitted, submitting, draftKey, loadedDraft, retryAt]);
 
   const formatTime = (totalSecs: number) => {
     const mins = Math.floor(totalSecs / 60);
@@ -214,13 +231,15 @@ function GameContent() {
   };
 
   const handleSubmitDeductions = async () => {
+    const retry = () => {
+      if (timeLeftSeconds > 0) return;
+      setRetryAt(Date.now() + 2000);
+      setHasAutoSubmitted(false);
+    };
     setSubmitting(true);
     setSubmitError("");
 
     try {
-      const totalRoundSeconds = (teamSubRes?.timerDurationMinutes || 15) * 60;
-      const timeTakenSeconds = Math.max(0, totalRoundSeconds - timeLeftSeconds);
-
       const res = await fetch("/api/submissions", {
         method: "POST",
         headers: {
@@ -233,7 +252,6 @@ function GameContent() {
           squadBadge,
           answers,
           caseId: teamSubmission?.caseId,
-          timeTakenSeconds,
           teamToken,
         }),
       });
@@ -241,11 +259,15 @@ function GameContent() {
       const data = await res.json();
 
       if (data.success) {
-        router.push("/submitted");
+        try { sessionStorage.removeItem(draftKey); } catch { /* Optional storage. */ }
+        setHasAutoSubmitted(true);
+        router.replace("/submitted");
       } else {
+        if (res.status >= 500 || res.status === 429) retry();
         setSubmitError(data.error || "Failed to file indictment.");
       }
     } catch {
+      retry();
       setSubmitError("Network error transmitting deductions.");
     } finally {
       setSubmitting(false);
@@ -320,6 +342,14 @@ function GameContent() {
       </div>
     );
   }
+
+  if (roundStatus === "active" && timeLeftSeconds === 0) return (
+    <div role="status" className="m-auto max-w-lg border-2 border-black p-6 text-center font-mono">
+      <h2 className="font-bold">Time is up</h2>
+      <p>{submitting ? "Sending answers…" : submitError || "Waiting for confirmation…"}</p>
+      {retryAt > 0 && <p>Retrying automatically…</p>}
+    </div>
+  );
 
   const questionsCount = caseData.questions?.length || 0;
   const answeredCount = Object.keys(answers).length;
@@ -650,7 +680,7 @@ function GameContent() {
 
               <textarea
                 value={notes}
-                onChange={(e) => handleNotesChange(e.target.value)}
+                onChange={(e) => setNotes(e.target.value)}
                 placeholder="Record your suspect deduction matrix, eliminate suspects, and cross-reference alibis here..."
                 rows={16}
                 className="w-full bg-[#fff5e2] border-2 border-black p-3.5 text-xs font-mono text-black placeholder-[#888888] outline-none leading-relaxed shadow-inner"
@@ -702,6 +732,7 @@ function GameContent() {
                         <button
                           key={opt}
                           type="button"
+                          disabled={submitting || draftKey !== loadedDraft}
                           onClick={() => handleAnswerSelect(q.id, opt)}
                           className={`p-2.5 border-2 text-left text-xs font-bold uppercase transition ${
                             isSelected

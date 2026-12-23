@@ -3,7 +3,7 @@ import { verifyAdminAuth } from "@/lib/admin-auth";
 import { connectToDatabase, getInMemoryStore } from "@/lib/mongodb";
 import GameConfig from "@/models/GameConfig";
 import { updateLobby } from "@/lib/lobby";
-import { caseList, currentConfig, loadCase, readImage } from "@/lib/cases";
+import { caseList, currentConfig, loadCase } from "@/lib/cases";
 import { releaseChanges, validateCase } from "@/lib/mystery";
 
 export const dynamic = "force-dynamic";
@@ -13,11 +13,9 @@ export async function GET(request: NextRequest) {
   if (!verifyAdminAuth(request)) return fail("Unauthorized", 401);
   try {
     const config = await currentConfig();
-    const appStorage = (await connectToDatabase()).isConnected ? "MongoDB" : "Demo memory";
     return NextResponse.json({
       success: true, cases: await caseList(), releases: config.releases || {},
-      appStorage,
-      storage: process.env.CLOUDINARY_CLOUD_NAME?.trim() ? "Cloudinary" : appStorage,
+      storage: (await connectToDatabase()).isConnected ? "MongoDB" : "Demo memory",
     }, { headers: { "Cache-Control": "private, no-store" } });
   } catch {
     return fail("Could not load the case library.", 500);
@@ -55,9 +53,6 @@ export async function POST(request: NextRequest) {
     if (saving) {
       const error = validateCase(caseJson);
       if (error) return fail(error);
-      for (const clue of caseJson.evidence) {
-        if (clue.imageId && !await readImage(clue.imageId)) return fail("Upload the missing clue image again.");
-      }
       const result = await updateLobby({ action: "save", story: caseJson });
       if ("error" in result) return fail(result.error, 409);
       return NextResponse.json(result);

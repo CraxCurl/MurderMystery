@@ -6,7 +6,7 @@ import { FolderOpen, Plus, Upload } from "lucide-react";
 import { Mystery, Releases, validateCase, visible } from "@/lib/mystery";
 import CaseEditor from "./CaseEditor";
 
-type Library = { cases: Mystery[]; releases: Releases; storage: string; appStorage: string };
+type Library = { cases: Mystery[]; releases: Releases; storage: string };
 type Props = { data?: Library; password: string; waiting: boolean };
 const button = "border-2 border-black bg-white px-3 py-2 font-bold hover:bg-[#fff5e2] disabled:opacity-40";
 const primary = "border-2 border-black bg-[#A30B37] text-white px-3 py-2 font-bold hover:bg-black disabled:opacity-40";
@@ -88,7 +88,7 @@ export default function CaseLibrary({ data, password, waiting }: Props) {
         <button className={primary + " flex items-center gap-2"} onClick={() => { setError(""); edit(emptyCase()); }}><Plus size={15}/> New case</button>
       </div>}
     </div>
-    {draft ? <CaseEditor initial={draft} password={password} storage={data?.storage} appStorage={data?.appStorage} busy={busy || !waiting}
+    {draft ? <CaseEditor initial={draft} password={password} busy={busy || !waiting}
       onClose={() => { edit(null); setError(""); }}
       onSave={caseJson => send({ action: "save", caseJson })}/>
     : !data ? <p className="p-4">Loading case library…</p>
@@ -102,7 +102,7 @@ export default function CaseLibrary({ data, password, waiting }: Props) {
         {waiting && <button className={button} onClick={() => { setError(""); edit(story); }}>Edit case</button>}
         <button className={button} onClick={() => exportCase(story)}>Export JSON</button>
       </div>
-      <p>{story.suspects.length} suspects · {story.questions.length} questions · Default image storage: {data.storage}
+      <p>{story.suspects.length} suspects · {story.questions.length} questions · Image storage: {data.storage}
         {!waiting && " · Reset the lobby to edit cases."}</p>
       <div className="flex items-center justify-between gap-2 flex-wrap pt-3 border-t-2 border-black">
         <h3 className="font-black uppercase">Clue release · {released}/{story.evidence.length} visible</h3>

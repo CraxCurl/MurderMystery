@@ -35,22 +35,37 @@ function Preview({ id, password }: { id: string; password: string }) {
 }
 
 type Props = {
-  initial: Mystery; password: string; storage?: string; appStorage?: string; busy: boolean;
+  initial: Mystery; password: string; busy: boolean;
   onSave: (story: Mystery) => void; onClose: () => void;
 };
 
-export default function CaseEditor({ initial, password, storage, appStorage, busy, onSave, onClose }: Props) {
+export default function CaseEditor({ initial, password, busy, onSave, onClose }: Props) {
   const [draft, setDraft] = useState(initial);
   const [tab, setTab] = useState("Story");
   const [error, setError] = useState("");
   const [uploading, setUploading] = useState(false);
-  const [receipts, setReceipts] = useState<Record<string, { storage: string; warning?: string }>>({});
-  const [useApp, setUseApp] = useState(false);
+  const [receipts, setReceipts] = useState<Record<string, string>>({});
   const counts = { Story: "", Suspects: draft.suspects.length, Clues: draft.evidence.length, Questions: draft.questions.length };
+
+  function discard(ids: string[]) {
+    if (!ids.length) return;
+    // The server also expires draft uploads if this request cannot complete.
+    void fetch("/api/admin/images", {
+      method: "DELETE", headers: { "Content-Type": "application/json", "x-admin-password": password },
+      body: JSON.stringify(ids), keepalive: true,
+    }).catch(() => {});
+    setReceipts(prev => {
+      const next = { ...prev };
+      for (const id of ids) delete next[id];
+      return next;
+    });
+  }
 
   function update(change: (next: Mystery) => void) {
     const next = structuredClone(draft);
     change(next);
+    const retained = new Set(next.evidence.map(e => e.imageId));
+    discard(Object.keys(receipts).filter(id => !retained.has(id)));
     setDraft(next);
     setError("");
   }
@@ -66,12 +81,12 @@ export default function CaseEditor({ initial, password, storage, appStorage, bus
     if (file.size > 3 * 1024 * 1024) return setError("Images must be 3 MB or smaller.");
     setUploading(true);
     try {
-      const headers = new Headers({ "x-admin-password": password });
-      if (useApp) headers.set("x-image-storage", "app");
-      const res = await fetch("/api/admin/images", { method: "POST", headers, body: file });
+      const res = await fetch("/api/admin/images", {
+        method: "POST", headers: { "x-admin-password": password }, body: file,
+      });
       const result = await res.json();
       if (!res.ok || !result.imageId) return setError(result.error || "Upload failed.");
-      setReceipts(prev => ({ ...prev, [result.imageId]: { storage: result.storage, warning: result.warning } }));
+      setReceipts(prev => ({ ...prev, [result.imageId]: result.storage }));
       update(d => { d.evidence[i].imageId = result.imageId; });
     } catch {
       setError("Upload failed.");
@@ -116,12 +131,8 @@ export default function CaseEditor({ initial, password, storage, appStorage, bus
       }))}>+ Add suspect</button>
     </>}
     {tab === "Clues" && <>
-      <p>Attach a PNG, JPEG or WebP up to 3 MB. Images save immediately to {useApp ? appStorage : storage}.
-        {!useApp && storage === "Cloudinary" && ` If Cloudinary fails, the image saves to ${appStorage} automatically.`}</p>
-      {storage === "Cloudinary" && appStorage && <label className="flex items-center gap-2">
-        <input type="checkbox" checked={useApp} onChange={event => setUseApp(event.target.checked)}/>
-        Use {appStorage} for new images in this edit
-      </label>}
+      <p>Attach a PNG, JPEG or WebP up to 3 MB. Save the case within 24 hours to keep new uploads.
+        Removing a saved image takes effect when you save the case.</p>
       {draft.evidence.map((e, i) => <div key={e.id} className={card}>
         <div className="flex justify-between"><strong>Clue {i+1}</strong>
           <button className={danger} onClick={() => update(d => d.evidence.splice(i, 1))}>Remove clue</button></div>
@@ -140,7 +151,7 @@ export default function CaseEditor({ initial, password, storage, appStorage, bus
         </label>
         {e.imageId && <>
           {receipts[e.imageId] && <p role="status" className="border border-black bg-[#fff5e2] p-2">
-            <strong>Image saved to {receipts[e.imageId].storage}.</strong> {receipts[e.imageId].warning}
+            <strong>Uploaded to {receipts[e.imageId]}.</strong> Save the case to keep this image.
           </p>}
           <Preview key={e.imageId} id={e.imageId} password={password}/>
           <button className={danger} onClick={() => update(d => { delete d.evidence[i].imageId; delete d.evidence[i].alt; })}>Remove image</button>
@@ -185,7 +196,7 @@ export default function CaseEditor({ initial, password, storage, appStorage, bus
     {error && <p role="alert" className="font-bold text-[#A30B37]">{error}</p>}
     {uploading && <p role="status">Uploading image…</p>}
     <div className="flex flex-wrap items-center gap-2 pt-3 border-t-2 border-black">
-      <button className={danger + " mr-auto"} onClick={onClose}>Cancel</button>
+      <button className={danger + " mr-auto"} onClick={() => { discard(Object.keys(receipts)); onClose(); }}>Cancel</button>
       <button className="px-3 py-2 border-2 border-black bg-[#A30B37] text-white font-bold" onClick={save}>Save case</button>
     </div>
   </fieldset>;

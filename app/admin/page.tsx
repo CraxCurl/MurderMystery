@@ -108,6 +108,7 @@ export default function AdminPage() {
 
   const sendConfigAction = async (payload: any) => {
     try {
+      setReviewError("");
       const response = await fetch("/api/admin/config", {
         method: "POST",
         headers: {
@@ -121,13 +122,16 @@ export default function AdminPage() {
       mutate("/api/config");
       mutate(["/api/admin/submissions", adminPassword]);
     } catch (e) {
-      console.error("Config action failed:", e);
+      setReviewError("Could not confirm the change. Check your connection and refresh.");
     }
   };
 
   const sendSubAction = async (payload: any) => {
+    const warning = payload.action === "delete_team" ? "Permanently remove this team and its score" : "Close this team's submission without collecting unsent answers";
+    if (!window.confirm(warning + " — " + payload.teamName + "?")) return;
     try {
-      await fetch("/api/admin/submissions", {
+      setReviewError("");
+      const response = await fetch("/api/admin/submissions", {
         method: "DELETE",
         headers: {
           "Content-Type": "application/json",
@@ -135,10 +139,11 @@ export default function AdminPage() {
         },
         body: JSON.stringify(payload),
       });
+      if (!response.ok) setReviewError((await response.json()).error);
       mutate(["/api/admin/submissions", adminPassword]);
       mutate("/api/config");
     } catch (e) {
-      console.error("Submission action failed:", e);
+      setReviewError("Could not confirm the roster change. Refresh to verify.");
     }
   };
 
@@ -183,7 +188,7 @@ export default function AdminPage() {
       return;
     }
     const startMs = new Date(config.roundStartedAt).getTime();
-    const nowMs = Date.now();
+    const nowMs = config.serverTime ? Date.parse(config.serverTime) : Date.now();
     const elapsedSeconds = Math.floor((nowMs - startMs) / 1000);
     const totalSeconds = (config.timerDurationMinutes || 15) * 60;
     setTimeLeftSeconds(Math.max(0, totalSeconds - elapsedSeconds));
@@ -209,8 +214,9 @@ export default function AdminPage() {
     let content = "\uFEFF";
     content += "Rank,Team Name,Points Earned,Correct Answers,Time Taken (s),Assigned Case,Status\n";
     submissions.forEach((s: any, idx: number) => {
-      const team = (s.teamName || "").replace(/"/g, '""');
-      const caseTitle = caseName(s.caseId).replace(/"/g, '""');
+      const csvText = (text: string) => (/^\s*[=+@-]/.test(text) ? "'" : "") + text.replace(/"/g, '""');
+      const team = csvText(s.teamName || "");
+      const caseTitle = csvText(caseName(s.caseId));
       const status = s.isSubmitted ? "Sealed" : (s.teamStatus || "Active");
       content += `${idx + 1},"${team}",${s.score || 0},"${s.breakdown?.correctCount || 0}/${questionCount(s)}",${s.timeTakenSeconds || 0},"${caseTitle}","${status}"\n`;
     });
@@ -468,7 +474,7 @@ export default function AdminPage() {
                     Round ended — final leaderboard is now visible to squads.
                   </p>
                   <button
-                    onClick={() => sendConfigAction({ action: "reset_round" })}
+                    onClick={() => setIsWipeModalOpen(true)}
                     className="w-full py-3 bg-[#A30B37] hover:bg-[#85082c] text-white border-[3px] border-black text-sm font-black uppercase flex items-center justify-center gap-2 shadow-[3px_3px_0px_#000] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none transition"
                     title="Clear all teams and prepare the waiting lobby for a new round"
                   >
@@ -497,7 +503,7 @@ export default function AdminPage() {
                   5 MIN
                 </button>
                 <button
-                  onClick={() => sendConfigAction({ action: "reset_round" })}
+                  onClick={() => setIsWipeModalOpen(true)}
                   className="py-2 border-2 border-black bg-white hover:bg-[#fff5e2] text-xs font-bold uppercase flex items-center justify-center gap-1 shadow-[2px_2px_0px_#000]"
                   title="Start a fresh round — clears all teams and scores"
                 >
@@ -686,6 +692,7 @@ export default function AdminPage() {
                             {/* Force End (only for non-finished active teams) */}
                             {!isFinished && status !== "ended" && (
                               <button
+                                disabled={s.teamStatus !== "active"}
                                 onClick={() => sendSubAction({ action: "force_submit", teamName: s.teamName })}
                                 className="px-2 py-1 border-2 border-black bg-[#fff5e2] hover:bg-[#A30B37] hover:text-white font-bold text-[10px] uppercase shadow-[1px_1px_0px_#000] whitespace-nowrap transition"
                                 title="Force end this team's round"
@@ -787,7 +794,6 @@ export default function AdminPage() {
               </button>
               <button
                 onClick={() => {
-                  sendSubAction({ action: "wipe_all" });
                   sendConfigAction({ action: "reset_round" });
                   setIsWipeModalOpen(false);
                 }}

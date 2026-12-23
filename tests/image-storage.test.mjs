@@ -1,96 +1,167 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { runInNewContext } from "node:vm";
-import ts from "typescript";
-import * as cloudinary from "../lib/cloudinary-upload.ts";
+import { load } from "./offline-loader.mjs";
+import mongoose from "mongoose";
+import * as mystery from "../lib/mystery.ts";
 
-// Run the real Next route against memory-only substitutes. The sandbox has no
-// filesystem, network client, credentials or database connection.
-function harness(provider = () => new Response("private fixture", { status: 403 }), storageFailure = false) {
-  const source = readFileSync(new URL("../app/api/admin/images/route.ts", import.meta.url), "utf8");
-  const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
-  const saved = [];
-  let calls = 0;
-  const dependencies = {
-    crypto: { randomBytes: () => Buffer.alloc(16) },
+const png = Buffer.from("89504e470d0a1a0a", "hex");
+const image = { mime: "image/png", bytes: png };
+const first = "1".repeat(32);
+const second = "2".repeat(32);
+const story = (id, ...images) => ({ id, evidence: images.map(imageId => ({ imageId })) });
+
+function harness(isConnected = false) {
+  const db = new mongoose.Mongoose();
+  let now = Date.now();
+  const Clock = new Proxy(Date, { get: (target, key) => key === "now" ? () => now : target[key] });
+  const cases = load("lib/cases.ts", {
+    mongoose: db, "./mystery": mystery, "@/models/GameConfig": {},
+    "./mongodb": { connectToDatabase: async () => ({ isConnected }) },
+  }, { Date: Clock });
+  const route = load("app/api/admin/images/route.ts", {
+    crypto: { randomBytes: () => Buffer.from(first, "hex") },
     "next/server": { NextResponse: Response },
     "@/lib/admin-auth": { verifyAdminAuth: req => req.headers.has("x-admin-password") },
-    "@/lib/cases": { saveImage: async (_, image) => {
-      if (storageFailure) throw new Error("private fixture");
-      saved.push(image);
-      return image.url ? "Cloudinary" : "MongoDB";
-    } },
-    "@/lib/cloudinary-upload": cloudinary,
-  };
-  const sandbox = {
-    exports: {}, require: name => dependencies[name], Buffer, Blob, AbortSignal,
-    process: { env: { CLOUDINARY_CLOUD_NAME: "fixture", CLOUDINARY_API_KEY: "fixture", CLOUDINARY_API_SECRET: "fixture" } },
-    fetch: async (_, options) => {
-      calls++;
-      return provider(options.body);
-    },
-  };
-  runInNewContext(code, sandbox);
-  async function post(local, admin = true) {
-    const body = Buffer.from("89504e470d0a1a0a", "hex");
-    const headers = new Headers({ "content-type": "image/png", "content-length": String(body.length) });
+    "@/lib/cases": cases, "@/lib/mystery": mystery,
+  });
+  const request = (method, body, admin = true, mime = "image/png") => {
+    const headers = new Headers({ "content-type": mime, "content-length": String(body.length) });
     if (admin) headers.set("x-admin-password", "fixture");
-    if (local) headers.set("x-image-storage", "app");
-    return sandbox.exports.POST(new Request("https://offline.invalid/", { method: "POST", headers, body }));
-  }
-  return { post, saved, calls: () => calls };
+    return new Request("https://offline.invalid/", { method, headers, body });
+  };
+  return {
+    cases, db, advanceDay: () => { now += 86400001; },
+    upload: (...args) => route.POST(request("POST", ...args)),
+    discard: (ids, admin) => route.DELETE(request("DELETE", JSON.stringify(ids), admin)),
+  };
 }
 
-test("403 saves the original bytes automatically and reports only a sanitized warning", async () => {
+test("upload stores original bytes and protects both endpoints", async () => {
   const h = harness();
-  const response = await h.post(false);
-  assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), {
-    imageId: "0".repeat(32), storage: "MongoDB", warning: "Provider HTTP 403 — Forbidden",
-  });
-  assert.equal(h.calls(), 1);
-  assert.equal(h.saved.length, 1);
-  assert.equal(h.saved[0].bytes.toString("hex"), "89504e470d0a1a0a");
+  assert.equal((await h.upload(png, false)).status, 401);
+  assert.equal((await h.upload(png, true, "image/jpeg")).status, 415);
+  assert.equal((await h.upload(Buffer.alloc(3 * 1024 * 1024 + 1))).status, 413);
+  assert.deepEqual(await (await h.upload(png)).json(), { imageId: first, storage: "Demo memory" });
+  assert.equal((await h.discard([first], false)).status, 401);
+  assert.equal((await h.discard([{}])).status, 400);
+  assert.deepEqual((await h.cases.readImage(first)).bytes, png);
+  assert.equal((await h.discard([first])).status, 200);
+  assert.equal(await h.cases.readImage(first), undefined);
 });
 
-test("successful data URL upload records only the secure delivery reference", async () => {
-  const url = "https://res.cloudinary.com/fixture/image/upload/demo.png";
-  const h = harness(form => {
-    assert.equal(form.get("file"), "data:image/png;base64,iVBORw0KGgo=");
-    assert.equal(form.get("asset_folder"), "aimurdle");
-    return Response.json({ secure_url: url });
-  });
-  const response = await h.post(false);
-  assert.deepEqual(await response.json(), { imageId: "0".repeat(32), storage: "Cloudinary" });
-  assert.equal(h.saved.length, 1);
-  assert.equal(h.saved[0].url, url);
-  assert.equal(h.saved[0].bytes, undefined);
+test("removing a clue keeps shared images until the final case releases them", async () => {
+  const { cases } = harness();
+  await cases.saveImage(first, image);
+  await cases.saveCase(story("a", first, first));
+  await cases.saveCase(story("a", first));
+  assert.ok(await cases.readImage(first));
+  await cases.saveCase(story("b", first));
+  await cases.saveCase(story("a"));
+  assert.ok(await cases.readImage(first));
+  await cases.saveCase(story("b"));
+  assert.equal(await cases.readImage(first), undefined);
 });
 
-test("timeouts and malformed responses preserve the clue without exposing response details", async () => {
-  for (const provider of [() => { throw Error("private fixture"); }, () => Response.json({})]) {
-    const h = harness(provider);
-    const result = await (await h.post(false)).json();
-    assert.equal(result.storage, "MongoDB");
-    assert.ok(!JSON.stringify(result).includes("private fixture"));
-    assert.equal(h.saved.length, 1);
-  }
+test("replacement cleans up only after a successful save", async () => {
+  const { cases } = harness();
+  await cases.saveImage(first, image);
+  await cases.saveCase(story("a", first));
+  assert.equal(await cases.saveCase(story("a", second)), false);
+  assert.ok(await cases.readImage(first));
+  await cases.saveImage(second, image);
+  assert.equal(await cases.saveCase(story("a", second)), true);
+  assert.equal(await cases.readImage(first), undefined);
+  assert.ok(await cases.readImage(second));
 });
 
-test("storage errors fail closed and explicit app storage skips Cloudinary", async () => {
-  const h = harness(undefined, true);
-  const response = await h.post(false);
-  assert.equal(response.status, 502);
-  assert.deepEqual(await response.json(), { error: "Image storage unavailable." });
-  const local = harness();
-  assert.equal((await (await local.post(true)).json()).storage, "MongoDB");
-  assert.equal(local.calls(), 0);
-});
-
-test("app storage requires admin authentication", async () => {
+test("discard and expiry never remove saved images", async () => {
   const h = harness();
-  assert.equal((await h.post(true, false)).status, 401);
-  assert.equal(h.calls(), 0);
-  assert.equal(h.saved.length, 0);
+  await h.cases.saveImage(first, image);
+  await h.cases.saveCase(story("a", first));
+  await h.discard([first]);
+  await h.cases.saveImage(second, image);
+  h.advanceDay();
+  assert.ok(await h.cases.readImage(first));
+  assert.equal(await h.cases.readImage(second), undefined);
+  const indexes = h.db.models.ClueImage.schema.indexes();
+  assert.ok(indexes.some(([keys, opts]) => keys.expiresAt === 1 && opts.expireAfterSeconds === 0));
+});
+
+test("storage failure returns a safe error", async () => {
+  const h = harness();
+  h.cases.saveImage = async () => { throw Error("private fixture"); };
+  const res = await h.upload(png);
+  assert.equal(res.status, 502);
+  assert.deepEqual(await res.json(), { error: "Image storage unavailable." });
+});
+
+test("MongoDB removes only unshared bytes within the case transaction", async () => {
+  const { db, cases } = harness(true);
+  const images = db.models.ClueImage.collection;
+  const stories = db.models.MysteryCase.collection;
+  class TestSession { inTransaction() { return true; } }
+  const session = new TestSession();
+  const third = "3".repeat(32);
+  const operations = [];
+  images.countDocuments = async (filter, options) => {
+    assert.equal(options.session, session);
+    assert.equal(filter.bytes.$type, "binData");
+    assert.deepEqual(Array.from(filter._id.$in), [third]);
+    return 1;
+  };
+  images.updateMany = async (filter, update, options) => {
+    assert.equal(options.session, session);
+    assert.equal(filter.expiresAt.$exists, true);
+    assert.ok("expiresAt" in update.$unset);
+    operations.push("attach");
+    return { matchedCount: 1 };
+  };
+  stories.findOneAndUpdate = async (filter, update, options) => {
+    assert.equal(options.session, session);
+    assert.equal(options.returnDocument, "before");
+    operations.push("save");
+    return { _id: "a", data: story("a", first, second) };
+  };
+  stories.distinct = async (key, filter, options) => {
+    assert.equal(options.session, session);
+    assert.equal(key, "data.evidence.imageId");
+    assert.deepEqual(Array.from(filter[key].$in), [first, second]);
+    operations.push("references");
+    return [second];
+  };
+  images.deleteMany = async (filter, options) => {
+    assert.equal(options.session, session);
+    assert.deepEqual(Array.from(filter._id.$in), [first]);
+    assert.equal(filter.bytes.$type, "binData");
+    operations.push("delete");
+    return { deletedCount: 1 };
+  };
+  assert.ok(await cases.saveCase(story("a", third), session));
+  assert.deepEqual(operations, ["attach", "save", "references", "delete"]);
+});
+
+test("image delivery checks case access and release before returning stored bytes", async () => {
+  let released = false;
+  const route = load("app/api/clue-images/[id]/route.ts", {
+    "@/lib/admin-auth": { verifyAdminAuth: () => false },
+    "@/lib/mystery": mystery,
+    "@/lib/session": { getSquadSessionFromReq: () => ({ teamName: "A", teamToken: "fixture" }) },
+    "@/lib/mongodb": {
+      connectToDatabase: async () => ({ isConnected: false }),
+      getInMemoryStore: () => ({ submissions: new Map([["a", { teamToken: "fixture", teamStatus: "active", caseId: "a" }]]) }),
+    },
+    "@/models/Submission": {},
+    "@/lib/cases": {
+      loadCase: async id => ({ id, evidence: [{ id: "clue", imageId: first, hidden: true }] }),
+      currentConfig: async () => ({ releases: { c_a: { e_clue: released } } }),
+      readImage: async () => image,
+    },
+  });
+  const get = id => route.GET({}, { params: { id } });
+  assert.equal((await get(first)).status, 404);
+  released = true;
+  assert.equal((await get(second)).status, 404);
+  const response = await get(first);
+  assert.equal(response.headers.get("Content-Type"), "image/png");
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), png);
 });

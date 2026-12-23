@@ -24,13 +24,9 @@ export async function GET(request: NextRequest, { params }: { params: { id: stri
       if (!story.evidence.some(e => e.imageId === params.id && visible(story.id, e, config.releases))) return missing();
     }
     const image = await readImage(params.id);
-    if (!image) return missing();
+    if (!image?.bytes?.length) return missing();
     const headers = { "Content-Type": image.mime, "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" };
-    if (image.url) {
-      const response = await fetch(image.url, { cache: "no-store", signal: AbortSignal.timeout(15000) });
-      return response.ok ? new Response(response.body, { headers }) : missing();
-    }
-    return image.bytes ? new Response(new Uint8Array(image.bytes), { headers }) : missing();
+    return new Response(new Uint8Array(image.bytes), { headers });
   } catch {
     return missing();
   }

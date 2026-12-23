@@ -12,6 +12,29 @@ export function visible(caseId: string, clue: Clue, releases?: Releases) {
   return Boolean(releases?.["c_" + caseId]?.["e_" + clue.id] ?? (clue.hidden === false));
 }
 
+// Allow the timer's final request to arrive over a slow connection, with no extra bonus.
+export function gradeSubmission(story: Mystery, answers: Record<string, unknown>,
+  start: Date | string | null, minutes: number, receivedAt: number) {
+  const duration = minutes * 60;
+  const elapsed = start ? (receivedAt - new Date(start).getTime()) / 1000 : NaN;
+  if (!Number.isFinite(elapsed) || !Number.isFinite(duration) || duration <= 0 || elapsed > duration + 15)
+    return { error: "Submission window closed. Please contact the host.", status: 410 } as const;
+
+  const choices = new Map(story.questions.map(q => [q.id, q.options]));
+  let correctCount = 0;
+  for (const [id, value] of Object.entries(answers)) {
+    if (typeof value !== "string" || !choices.get(id)?.includes(value))
+      return { error: "Invalid answer. Refresh the case and try again.", status: 400 } as const;
+    if (story.answerKey[id] === value) correctCount++;
+  }
+  const timeTakenSeconds = Math.min(duration, Math.max(0, Math.floor(elapsed)));
+  const totalQuestions = story.questions.length;
+  const basePoints = baseScore(correctCount, totalQuestions);
+  const timeBonus = correctCount ? Math.floor(250 * (duration - timeTakenSeconds) / duration) : 0;
+  return { score: basePoints + timeBonus, timeTakenSeconds,
+    breakdown: { correctCount, totalQuestions, basePoints, timeBonus } };
+}
+
 export function releaseChanges(story: Mystery, clues: Clue[], releases: Releases | undefined, release: boolean, live: boolean) {
   // Booleans describe starting visibility. Only live transitions carry a notification timestamp.
   const value = release && live ? Date.now() : release;
