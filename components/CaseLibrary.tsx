@@ -115,10 +115,14 @@ export default function CaseLibrary({ data, password, waiting }: Props) {
       <div className="divide-y divide-black">
         {story.evidence.map((clue, i) => {
           const live = visible(story.id, clue, data.releases);
+          const displayTitle = clue.title?.trim() || (clue.imageOnly ? `Image clue #${i + 1}` : `Clue #${i + 1}`);
           return <div key={clue.id} className="flex items-center gap-3 py-2">
             <span className="font-bold text-gray-500">{i + 1}</span>
-            <div className="flex-1 break-words min-w-0"><strong>{clue.title}</strong>
-              <p className={live ? "text-green-800" : "text-gray-600"}>{live ? "Visible" : "Hidden"}{clue.imageId && " · Image"}</p>
+            <div className="flex-1 break-words min-w-0"><strong>{displayTitle}</strong>
+              <p className={live ? "text-green-800" : "text-gray-600"}>
+                {live ? "Visible" : "Hidden"}
+                {clue.imageOnly ? " · Image only" : clue.imageId ? " · Image" : ""}
+              </p>
             </div>
             <button className={live ? button : primary} onClick={() => send({ action: "release", release: !live, clueId: clue.id })}>
               {live ? "Hide" : "Release"}

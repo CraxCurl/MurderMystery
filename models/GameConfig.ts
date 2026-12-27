@@ -10,6 +10,9 @@ export interface IGameConfig extends Document {
   roundStartedAt: Date | null;
   answerKeyRevealed: boolean;
   roundName: string;
+  eventName: string;
+  totalRounds: number;
+  currentRound: number;
 }
 
 const GameConfigSchema: Schema<IGameConfig> = new Schema(
@@ -27,6 +30,9 @@ const GameConfigSchema: Schema<IGameConfig> = new Schema(
     roundStartedAt: { type: Date, default: null },
     answerKeyRevealed: { type: Boolean, default: false },
     roundName: { type: String, default: "Round 1" },
+    eventName: { type: String, default: "" },
+    totalRounds: { type: Number, default: 1 },
+    currentRound: { type: Number, default: 1 },
   },
   { timestamps: true }
 );

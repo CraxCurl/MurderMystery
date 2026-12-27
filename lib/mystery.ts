@@ -1,11 +1,63 @@
 export type Suspect = { id: string; name: string; role: string; avatar: string; bio: string; alibi: string; motive: string };
-export type Clue = { id: string; title: string; tag: string; timestamp: string; type: string; content: string; imageId?: string; alt?: string; hidden?: boolean };
+export type Clue = { id: string; title: string; tag: string; timestamp: string; type: string; content: string; imageId?: string; alt?: string; hidden?: boolean; imageOnly?: boolean };
 export type Question = { id: string; label: string; question: string; options: string[] };
 export type Mystery = {
   id: string; title: string; subtitle: string; difficulty: string; summary: string;
   victim: { name: string; role: string; timeOfDeath: string; location: string };
   suspects: Suspect[]; evidence: Clue[]; questions: Question[]; answerKey: Record<string, string>;
 };
+
+export type RoundBreakdown = {
+  correctCount: number;
+  totalQuestions: number;
+  basePoints: number;
+  timeBonus: number;
+};
+
+export type RoundRecord = {
+  roundNumber: number;
+  caseId: string;
+  answers: Record<string, string>;
+  score: number;
+  breakdown: RoundBreakdown;
+  timeTakenSeconds: number;
+  isSubmitted: boolean;
+  submittedAt?: string;
+};
+
+export function toPlainAnswers(answers: unknown): Record<string, string> {
+  if (!answers) return {};
+  if (answers instanceof Map) return Object.fromEntries(answers.entries());
+  if (typeof answers === "object" && !Array.isArray(answers)) {
+    return Object.fromEntries(
+      Object.entries(answers as Record<string, unknown>).filter(([, v]) => typeof v === "string")
+    ) as Record<string, string>;
+  }
+  return {};
+}
+
+export function computeCumulativeTotals(
+  history: RoundRecord[] = [],
+  current?: { score?: number; breakdown?: Partial<RoundBreakdown>; timeTakenSeconds?: number } | null
+) {
+  let cumulativeScore = 0;
+  let totalCorrectCount = 0;
+  let totalQuestionsCount = 0;
+  let totalTimeTakenSeconds = 0;
+  for (const h of history) {
+    cumulativeScore += h.score || 0;
+    totalCorrectCount += h.breakdown?.correctCount || 0;
+    totalQuestionsCount += h.breakdown?.totalQuestions || 0;
+    totalTimeTakenSeconds += h.timeTakenSeconds || 0;
+  }
+  if (current) {
+    cumulativeScore += current.score || 0;
+    totalCorrectCount += current.breakdown?.correctCount || 0;
+    totalQuestionsCount += current.breakdown?.totalQuestions || 0;
+    totalTimeTakenSeconds += current.timeTakenSeconds || 0;
+  }
+  return { cumulativeScore, totalCorrectCount, totalQuestionsCount, totalTimeTakenSeconds };
+}
 
 export type Releases = Record<string, Record<string, boolean | number>>;
 export function visible(caseId: string, clue: Clue, releases?: Releases) {
@@ -76,9 +128,14 @@ export function validateCase(c: Mystery) {
   }
   if (c.suspects.some(s => !filled(s.name))) return "Give each suspect a name.";
   for (const e of c.evidence) {
-    if (!filled(e.title) || !(filled(e.content) || e.imageId)) return "Each clue needs a title and text or an image.";
-    if (e.imageId && !imageIdPattern.test(e.imageId)) return "Invalid clue image.";
+    if (e.imageOnly !== undefined && typeof e.imageOnly !== "boolean") return "Invalid clue setting.";
     if (e.hidden !== undefined && typeof e.hidden !== "boolean") return "Invalid release setting.";
+    if (e.imageId && !imageIdPattern.test(e.imageId)) return "Invalid clue image.";
+    if (e.imageOnly) {
+      if (!e.imageId) return "Upload an image for image-only clues.";
+    } else if (!filled(e.title) || !(filled(e.content) || e.imageId)) {
+      return "Each clue needs a title and text or an image.";
+    }
   }
   for (const q of c.questions) {
     if (["constructor", "prototype", "toString"].includes(q.id) || !filled(q.question) || !Array.isArray(q.options) || q.options.length < 2 ||
@@ -88,7 +145,7 @@ export function validateCase(c: Mystery) {
   const fields = [c.victim, ...c.suspects, ...c.evidence, ...c.questions];
   if ([c.subtitle, c.difficulty].some(v => v != null && typeof v !== "string") ||
       fields.some(item => Object.entries(item).some(([key, value]) =>
-        !["options", "points", "hidden"].includes(key) && typeof value !== "string")))
+        !["options", "points", "hidden", "imageOnly"].includes(key) && typeof value !== "string")))
     return "Invalid field type.";
   return "";
 }

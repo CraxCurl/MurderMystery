@@ -108,11 +108,13 @@ export default function LandingPage() {
         {/* Main Title Banner */}
         <div className="pt-4 pb-2">
           <h1 className="text-4xl md:text-6xl font-black uppercase tracking-widest text-black">
-            MURDLE
+            {data?.config?.eventName?.trim() || "MURDLE"}
           </h1>
           <div className="w-full border-t border-b-2 border-black my-2 py-0.5 text-center">
             <span className="text-xs md:text-sm font-bold uppercase tracking-wider text-[#6b7280]">
-              SOLVE THE MURDER MYSTERY
+              {data?.config?.totalRounds > 1
+                ? `SOLVE THE MURDER MYSTERY · ${data.config.totalRounds} ROUNDS`
+                : "SOLVE THE MURDER MYSTERY"}
             </span>
           </div>
         </div>

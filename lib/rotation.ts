@@ -22,3 +22,44 @@ export function rotateCases(ids: string[], assigned: string[], swap?: { index: n
   }
   return result;
 }
+
+/**
+ * Assign each team a mystery for the next round, avoiding repetition until
+ * all available cases have been played and balancing cases across teams.
+ */
+export function assignNextRoundCases(
+  ids: string[],
+  teams: Array<{ playedCaseIds?: string[]; lastCaseId?: string }>,
+  roundNumber: number
+): string[] {
+  if (!ids.length || !teams.length) return [];
+  const roundCounts = new Map<string, number>(ids.map(id => [id, 0]));
+  const result: string[] = [];
+
+  for (let teamIndex = 0; teamIndex < teams.length; teamIndex++) {
+    const team = teams[teamIndex];
+    const playedCounts = new Map<string, number>(ids.map(id => [id, 0]));
+    for (const played of team.playedCaseIds || []) {
+      if (playedCounts.has(played)) playedCounts.set(played, playedCounts.get(played)! + 1);
+    }
+
+    const minPlayed = Math.min(...ids.map(id => playedCounts.get(id)!));
+    let candidates = ids.filter(id => playedCounts.get(id) === minPlayed);
+    if (ids.length > 1 && team.lastCaseId) {
+      const nonRepeat = candidates.filter(id => id !== team.lastCaseId);
+      if (nonRepeat.length) candidates = nonRepeat;
+    }
+
+    const minRoundCount = Math.min(...candidates.map(id => roundCounts.get(id)!));
+    const balanced = candidates.filter(id => roundCounts.get(id) === minRoundCount);
+
+    // Deterministic rotation offset keeps teams cycling cleanly through cases.
+    const offset = (teamIndex + Math.max(0, roundNumber - 1)) % ids.length;
+    const preferredOrder = ids.slice(offset).concat(ids.slice(0, offset));
+    const chosen = preferredOrder.find(id => balanced.includes(id)) || balanced[0];
+
+    roundCounts.set(chosen, (roundCounts.get(chosen) || 0) + 1);
+    result.push(chosen);
+  }
+  return result;
+}

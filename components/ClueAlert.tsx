@@ -31,7 +31,7 @@ export default function ClueAlert({ evidence, caseId, joinedAt, onOpen }: {
           <p className="text-[11px] text-[#A30B37] font-black uppercase tracking-wider">
             {unread.length === 1 ? "New clue released" : unread.length + " new clues released"}
           </p>
-          <p className="truncate font-bold text-sm">{unread.map(e => e.title).join(" · ")}</p>
+          <p className="truncate font-bold text-sm">{unread.map(e => e.title?.trim() || "Image clue").join(" · ")}</p>
         </div>
         <button className="bg-black text-white font-bold text-xs p-2" onClick={() => {
           dismiss();

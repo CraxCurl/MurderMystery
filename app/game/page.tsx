@@ -19,6 +19,8 @@ import {
   AlertTriangle,
   FolderLock,
   Cpu,
+  Maximize2,
+  X,
 } from "lucide-react";
 
 import ClueAlert from "@/components/ClueAlert";
@@ -39,6 +41,17 @@ function GameContent() {
   // Selection states
   const [selectedSuspect, setSelectedSuspect] = useState<string | null>(null);
   const [selectedEvidenceTag, setSelectedEvidenceTag] = useState<string>("ALL");
+  const [enlargedImage, setEnlargedImage] = useState<{ url: string; alt: string } | null>(null);
+
+  // Close image lightbox on Escape
+  useEffect(() => {
+    if (!enlargedImage) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setEnlargedImage(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [enlargedImage]);
 
   // Scratchpad state
   const [notes, setNotes] = useState("");
@@ -100,6 +113,8 @@ function GameContent() {
   }, [caseData, selectedEvidenceTag]);
   const gameConfig = configRes?.config;
   const teamSubmission = teamSubRes?.submission;
+  const currentRound = Number(teamSubRes?.currentRound || gameConfig?.currentRound || 1);
+  const totalRounds = Number(teamSubRes?.totalRounds || gameConfig?.totalRounds || 1);
   const globalRoundStatus = teamSubRes?.roundStatus || gameConfig?.roundStatus || "waiting";
   // A newly registered squad must remain in the lobby, even when the previous
   // round is still displayed as ended for its existing participants.
@@ -111,7 +126,7 @@ function GameContent() {
   const roundStartedAt = teamSubRes?.roundStartedAt || gameConfig?.roundStartedAt;
 
   const draftKey = teamSubmission?.teamStatus === "active" && !teamSubmission.isSubmitted
-    ? JSON.stringify(["aimurdle_draft", teamSubmission.teamName, teamSubmission.joinedAt, teamSubmission.caseId]) : "";
+    ? JSON.stringify(["aimurdle_draft", teamSubmission.teamName, teamSubmission.joinedAt, currentRound, teamSubmission.caseId]) : "";
   const [loadedDraft, setLoadedDraft] = useState("");
   useEffect(() => {
     if (!draftKey) return;
@@ -124,6 +139,14 @@ function GameContent() {
     }
     setAnswers(restored);
     setNotes(typeof draft?.notes === "string" ? draft.notes : "");
+    setActiveTab("dossier");
+    setSelectedEvidenceTag("ALL");
+    setSelectedSuspect(null);
+    setIsDeductionModalOpen(false);
+    setIsConfirmModalOpen(false);
+    setEnlargedImage(null);
+    setSubmitError("");
+    setHasAutoSubmitted(false);
     setLoadedDraft(draftKey);
   }, [draftKey]);
 
@@ -299,6 +322,9 @@ function GameContent() {
 
           <div className="space-y-2">
             <h1 className="text-2xl font-black text-black tracking-wider">[ SYSTEM STANDBY ]</h1>
+            <div className="inline-block px-3 py-1 border-2 border-black bg-white text-[11px] font-black uppercase tracking-widest">
+              ROUND {currentRound} OF {totalRounds}
+            </div>
             <p className="text-xs text-black leading-relaxed">
               Your squad has successfully registered. All investigation teams start simultaneously when the host triggers the round timer.
             </p>
@@ -357,8 +383,8 @@ function GameContent() {
   return (
     <div className="flex-1 flex flex-col min-h-screen bg-[#fbfbf9] text-black font-mono">
       {roundStatus === "active" && teamSubmission?.teamStatus === "active" && !teamSubmission.isSubmitted && (
-        <ClueAlert key={caseData.id} evidence={caseData.evidence} caseId={caseData.id}
-          joinedAt={teamSubmission.joinedAt} onOpen={id => {
+        <ClueAlert key={`${caseData.id}-${currentRound}`} evidence={caseData.evidence} caseId={caseData.id}
+          joinedAt={`${teamSubmission.joinedAt}-r${currentRound}`} onOpen={id => {
             setIsConfirmModalOpen(false);
             setIsDeductionModalOpen(false);
             setSelectedEvidenceTag("ALL");
@@ -375,8 +401,11 @@ function GameContent() {
               <SquadIconDisplay iconId={squadBadge} className="w-4 h-4" />
             </div>
             <div>
-              <div className="text-[10px] uppercase font-bold text-[#6b7280]">
-                {caseData.title} // UNIT
+              <div className="text-[10px] uppercase font-bold text-[#6b7280] flex items-center gap-1.5 flex-wrap">
+                <span className="px-1.5 py-0 border border-black bg-[#fff5e2] text-black font-black">
+                  ROUND {currentRound} OF {totalRounds}
+                </span>
+                <span className="truncate max-w-[140px] sm:max-w-[200px]">{caseData.title}</span>
               </div>
               <div className="text-xs font-bold uppercase text-black truncate max-w-[160px] sm:max-w-[220px]">
                 {teamName || "ANONYMOUS SLEUTH"}
@@ -606,27 +635,59 @@ function GameContent() {
             <div className="space-y-4">
               {!caseData.evidence.length && <p role="status" className="p-4 text-xs bg-[#fff5e2] border border-black">No clues released yet. New clues will appear here automatically.</p>}
               {/* Category Pills */}
-              <div className="flex space-x-1 overflow-x-auto pb-2 border-b-2 border-black">
-                {Array.from(new Set<string>(["ALL", ...caseData.evidence.map((e: any) => e.tag)])).map((tag) => (
-                  <button
-                    key={tag}
-                    onClick={() => setSelectedEvidenceTag(tag)}
-                    className={`px-2.5 py-1 text-xs font-bold uppercase border border-black transition ${
-                      selectedEvidenceTag === tag
-                        ? "bg-black text-white shadow-[2px_2px_0px_#000]"
-                        : "bg-[#f5f5f5] text-black hover:bg-[#fff5e2]"
-                    }`}
-                  >
-                    {tag}
-                  </button>
-                ))}
-              </div>
+              {(() => {
+                const tags = Array.from(new Set<string>(caseData.evidence.filter((e: any) => !e.imageOnly && e.tag).map((e: any) => e.tag)));
+                return tags.length > 0 ? (
+                  <div className="flex space-x-1 overflow-x-auto pb-2 border-b-2 border-black">
+                    {["ALL", ...tags].map((tag) => (
+                      <button
+                        key={tag}
+                        onClick={() => setSelectedEvidenceTag(tag)}
+                        className={`px-2.5 py-1 text-xs font-bold uppercase border border-black transition ${
+                          selectedEvidenceTag === tag
+                            ? "bg-black text-white shadow-[2px_2px_0px_#000]"
+                            : "bg-[#f5f5f5] text-black hover:bg-[#fff5e2]"
+                        }`}
+                      >
+                        {tag}
+                      </button>
+                    ))}
+                  </div>
+                ) : null;
+              })()}
 
               {/* Evidence Cards List */}
               <div className="space-y-4">
                 {caseData.evidence
-                  .filter((ev: any) => selectedEvidenceTag === "ALL" || ev.tag === selectedEvidenceTag)
+                  .filter((ev: any) => selectedEvidenceTag === "ALL" || (!ev.imageOnly && ev.tag === selectedEvidenceTag))
                   .map((ev: any, idx: number) => {
+                    if (ev.imageOnly && ev.imageUrl) {
+                      return (
+                        <div
+                          key={ev.id}
+                          id={"clue-" + ev.id}
+                          tabIndex={-1}
+                          className="focus:outline-[#A30B37] relative border-2 border-black bg-white shadow-[3px_3px_0px_#000] overflow-hidden"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setEnlargedImage({ url: ev.imageUrl, alt: "Clue image" })}
+                            className="group block w-full cursor-zoom-in relative"
+                            aria-label="Enlarge clue image"
+                          >
+                            <img
+                              className="w-full max-h-[520px] object-contain bg-[#fbfbf9]"
+                              src={ev.imageUrl}
+                              alt="Clue image"
+                            />
+                            <span className="absolute bottom-2 right-2 flex items-center gap-1 px-2 py-1 border-2 border-black bg-white/95 text-black text-[10px] font-bold uppercase shadow-[2px_2px_0px_#000] group-hover:bg-black group-hover:text-white transition">
+                              <Maximize2 className="w-3 h-3" />
+                              <span>Enlarge</span>
+                            </span>
+                          </button>
+                        </div>
+                      );
+                    }
                     const isAudio = ev.tag === "Audio Log";
                     return (
                       <div key={ev.id} id={"clue-" + ev.id} tabIndex={-1} className="focus:outline-[#A30B37] p-4 border-2 border-black bg-white shadow-[3px_3px_0px_#000]">
@@ -652,10 +713,22 @@ function GameContent() {
                           </div>
                         )}
 
-                        {ev.imageUrl && <a href={ev.imageUrl} target="_blank" rel="noreferrer" className="block mb-2">
-                          <img className="w-full max-h-96 object-contain border border-black" src={ev.imageUrl} alt={ev.alt || ev.title}/>
-                          <span className="text-xs font-bold underline">Open full image</span>
-                        </a>}
+                        {ev.imageUrl && (
+                          <div className="mb-2 relative">
+                            <button
+                              type="button"
+                              onClick={() => setEnlargedImage({ url: ev.imageUrl, alt: ev.alt || ev.title })}
+                              className="group block w-full cursor-zoom-in relative"
+                              aria-label="Enlarge clue image"
+                            >
+                              <img className="w-full max-h-96 object-contain border border-black bg-[#fbfbf9]" src={ev.imageUrl} alt={ev.alt || ev.title}/>
+                              <span className="absolute bottom-2 right-2 flex items-center gap-1 px-2 py-1 border-2 border-black bg-white/95 text-black text-[10px] font-bold uppercase shadow-[2px_2px_0px_#000] group-hover:bg-black group-hover:text-white transition">
+                                <Maximize2 className="w-3 h-3" />
+                                <span>Enlarge</span>
+                              </span>
+                            </button>
+                          </div>
+                        )}
                         {ev.content && <pre className="p-3 bg-[#fbfbf9] border border-black text-xs font-mono text-black whitespace-pre-wrap leading-relaxed overflow-x-auto">
                           {ev.content}
                         </pre>}
@@ -770,6 +843,37 @@ function GameContent() {
                 SUBMIT ACCUSATION
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* ENLARGED IMAGE LIGHTBOX MODAL */}
+      {enlargedImage && (
+        <div
+          className="fixed inset-0 z-[90] flex items-center justify-center p-4 bg-black/85"
+          onClick={() => setEnlargedImage(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Enlarged clue image"
+        >
+          <div
+            className="relative max-w-5xl max-h-[92vh] w-full flex flex-col items-center justify-center bg-white border-[3px] border-black p-3 shadow-[6px_6px_0px_#000]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => setEnlargedImage(null)}
+              className="self-end mb-2 px-2.5 py-1 border-2 border-black bg-white hover:bg-black hover:text-white text-xs font-black uppercase flex items-center gap-1 shadow-[2px_2px_0px_#000]"
+              aria-label="Close enlarged image"
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>Close</span>
+            </button>
+            <img
+              src={enlargedImage.url}
+              alt={enlargedImage.alt}
+              className="max-w-full max-h-[80vh] object-contain border border-black bg-[#fbfbf9]"
+            />
           </div>
         </div>
       )}

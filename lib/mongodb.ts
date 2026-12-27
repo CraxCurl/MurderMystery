@@ -23,6 +23,9 @@ declare global {
       roundStartedAt: string | null;
       answerKeyRevealed: boolean;
       roundName: string;
+      eventName?: string;
+      totalRounds?: number;
+      currentRound?: number;
     };
     submissions: Map<string, {
       teamName: string;
@@ -44,6 +47,12 @@ declare global {
       joinedAt: string;
       startTime?: string;
       submittedAt?: string;
+      playedCaseIds?: string[];
+      roundHistory?: import("./mystery").RoundRecord[];
+      cumulativeScore?: number;
+      totalCorrectCount?: number;
+      totalQuestionsCount?: number;
+      totalTimeTakenSeconds?: number;
     }>;
   } | undefined;
 }
@@ -65,6 +74,9 @@ if (!global.inMemoryStore) {
       roundStartedAt: null,
       answerKeyRevealed: false,
       roundName: "Round 1",
+      eventName: "",
+      totalRounds: 1,
+      currentRound: 1,
     },
     submissions: new Map(),
   };

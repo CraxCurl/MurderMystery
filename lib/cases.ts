@@ -135,10 +135,20 @@ export function publicCase(data: Mystery, releases?: Releases) {
     suspects: data.suspects.map(({ id, name, role, avatar, bio, alibi, motive }) =>
       ({ id, name, role, avatar, bio, alibi, motive })),
     questions: data.questions.map(({ id, label, question, options }) => ({ id, label, question, options })),
-    evidence: data.evidence.filter(e => visible(data.id, e, releases)).map(e => ({
-      id: e.id, title: e.title, tag: e.tag || "Clue", timestamp: e.timestamp, type: e.type,
-      content: e.content, alt: e.alt, releasedAt: releaseTime(id, e, releases),
-      imageUrl: e.imageId ? "/api/clue-images/" + e.imageId : undefined,
-    })),
+    evidence: data.evidence.filter(e => visible(data.id, e, releases)).map(e => {
+      const imageUrl = e.imageId ? "/api/clue-images/" + e.imageId : undefined;
+      if (e.imageOnly) {
+        return {
+          id: e.id, title: "", tag: "", timestamp: "", type: e.type || "IMAGE",
+          content: "", alt: "", imageOnly: true, releasedAt: releaseTime(id, e, releases),
+          imageUrl,
+        };
+      }
+      return {
+        id: e.id, title: e.title, tag: e.tag || "Clue", timestamp: e.timestamp, type: e.type,
+        content: e.content, alt: e.alt, imageOnly: false, releasedAt: releaseTime(id, e, releases),
+        imageUrl,
+      };
+    }),
   };
 }

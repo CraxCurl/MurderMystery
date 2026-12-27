@@ -3,10 +3,22 @@ import { connectToDatabase, getInMemoryStore } from "@/lib/mongodb";
 import Submission from "@/models/Submission";
 import { verifyAdminAuth } from "@/lib/admin-auth";
 import { updateLobby } from "@/lib/lobby";
-import { loadCase } from "@/lib/cases";
-import { normalizeAnswer } from "@/lib/mystery";
+import { currentConfig, loadCase } from "@/lib/cases";
+import { computeCumulativeTotals, normalizeAnswer, RoundRecord, toPlainAnswers } from "@/lib/mystery";
 
 export const dynamic = "force-dynamic";
+
+function sortSubmissions<T extends any>(rows: T[]): T[] {
+  return [...rows].sort((a: any, b: any) => {
+    const scoreA = typeof a.cumulativeScore === "number" ? a.cumulativeScore : (a.score || 0);
+    const scoreB = typeof b.cumulativeScore === "number" ? b.cumulativeScore : (b.score || 0);
+    if (scoreB !== scoreA) return scoreB - scoreA;
+    const timeA = typeof a.totalTimeTakenSeconds === "number" ? a.totalTimeTakenSeconds : (a.timeTakenSeconds || 0);
+    const timeB = typeof b.totalTimeTakenSeconds === "number" ? b.totalTimeTakenSeconds : (b.timeTakenSeconds || 0);
+    if (timeA !== timeB) return timeA - timeB;
+    return new Date(a.joinedAt || 0).getTime() - new Date(b.joinedAt || 0).getTime();
+  });
+}
 
 export async function GET(request: NextRequest) {
   try {
@@ -20,19 +32,13 @@ export async function GET(request: NextRequest) {
     const { isConnected } = await connectToDatabase();
 
     if (isConnected) {
-      const submissions = await Submission.find({}).sort({ score: -1, timeTakenSeconds: 1, submittedAt: 1 });
-      return NextResponse.json({ success: true, submissions });
+      const submissions = await Submission.find({}).lean();
+      return NextResponse.json({ success: true, submissions: sortSubmissions(submissions) });
     }
 
     // Fallback in-memory
     const memory = getInMemoryStore();
-    const list = Array.from(memory.submissions.values()).sort((a, b) => {
-      if (b.score !== a.score) return b.score - a.score;
-      if (a.timeTakenSeconds !== b.timeTakenSeconds) return a.timeTakenSeconds - b.timeTakenSeconds;
-      return new Date(a.joinedAt).getTime() - new Date(b.joinedAt).getTime();
-    });
-
-    return NextResponse.json({ success: true, submissions: list });
+    return NextResponse.json({ success: true, submissions: sortSubmissions(Array.from(memory.submissions.values())) });
   } catch (error: any) {
     return NextResponse.json({ success: false, error: "Unable to load the roster." }, { status: 500 });
   }
@@ -67,14 +73,46 @@ export async function DELETE(request: NextRequest) {
         return NextResponse.json({ success: false, error: "Missing teamName." }, { status: 400 });
       }
       const conflict = () => NextResponse.json({ success: false, error: "Only an active, unsubmitted team can be closed." }, { status: 409 });
-      const update = { isSubmitted: true, teamStatus: "submitted", submittedAt: new Date().toISOString() };
+      const config = await currentConfig();
+      const roundDuration = Math.max(0, (config.timerDurationMinutes || 15) * 60);
+      const elapsed = config.roundStartedAt
+        ? Math.min(roundDuration, Math.max(0, Math.floor((Date.now() - new Date(config.roundStartedAt).getTime()) / 1000)))
+        : roundDuration;
+
       if (isConnected) {
-        const result = await Submission.updateOne({ teamName: teamName.trim(), teamStatus: "active", isSubmitted: false }, { $set: update });
+        const sub: any = await Submission.findOne({ teamName: teamName.trim(), teamStatus: "active", isSubmitted: false });
+        if (!sub) return conflict();
+        const totals = computeCumulativeTotals(sub.roundHistory || [], {
+          score: 0,
+          breakdown: { correctCount: 0, totalQuestions: sub.breakdown?.totalQuestions || 0, basePoints: 0, timeBonus: 0 },
+          timeTakenSeconds: elapsed,
+        });
+        const update = {
+          isSubmitted: true,
+          teamStatus: "submitted",
+          submittedAt: new Date(),
+          score: 0,
+          timeTakenSeconds: elapsed,
+          ...totals,
+        };
+        const result = await Submission.updateOne({ _id: sub._id, teamStatus: "active", isSubmitted: false }, { $set: update });
         if (!result.matchedCount) return conflict();
       } else {
         const sub = getInMemoryStore().submissions.get(teamName.trim().toLowerCase());
         if (!sub || sub.teamStatus !== "active" || sub.isSubmitted) return conflict();
-        Object.assign(sub, update);
+        const totals = computeCumulativeTotals(sub.roundHistory || [], {
+          score: 0,
+          breakdown: { correctCount: 0, totalQuestions: sub.breakdown?.totalQuestions || 0, basePoints: 0, timeBonus: 0 },
+          timeTakenSeconds: elapsed,
+        });
+        Object.assign(sub, {
+          isSubmitted: true,
+          teamStatus: "submitted",
+          submittedAt: new Date().toISOString(),
+          score: 0,
+          timeTakenSeconds: elapsed,
+          ...totals,
+        });
       }
       return NextResponse.json({ success: true, message: `Team '${teamName}' round ended by host.` });
     }
@@ -113,29 +151,46 @@ export async function POST(request: NextRequest) {
     }
 
     if (action === "answer_review") {
-      const caseData = await loadCase(submission.caseId);
-      const answers = submission.answers instanceof Map
-        ? Object.fromEntries(submission.answers)
-        : submission.answers || {};
-      const questions = (caseData.questions || []).map((question: any) => {
-        const submittedAnswer = answers[question.id] || "—";
-        const correctAnswer = caseData.answerKey?.[question.id] || "—";
+      const buildReview = async (targetCaseId: string, rawAnswers: unknown, isSubmitted: boolean, roundNumber?: number) => {
+        const caseData = await loadCase(targetCaseId);
+        const answers = toPlainAnswers(rawAnswers);
+        const questions = (caseData.questions || []).map((question: any) => {
+          const submittedAnswer = answers[question.id] || "—";
+          const correctAnswer = caseData.answerKey?.[question.id] || "—";
+          return {
+            id: question.id,
+            label: question.label,
+            question: question.question,
+            submittedAnswer,
+            correctAnswer,
+            isCorrect: submittedAnswer !== "—" && normalizeAnswer(submittedAnswer) === normalizeAnswer(correctAnswer),
+          };
+        });
         return {
-          id: question.id,
-          label: question.label,
-          question: question.question,
-          submittedAnswer,
-          correctAnswer,
-          isCorrect: submittedAnswer !== "—" && normalizeAnswer(submittedAnswer) === normalizeAnswer(correctAnswer),
+          roundNumber,
+          caseTitle: caseData.title || targetCaseId,
+          isSubmitted,
+          questions,
         };
-      });
+      };
+
+      const config = await currentConfig();
+      const currentRound = Math.max(1, config.currentRound || 1);
+      const currentReview = await buildReview(submission.caseId, submission.answers, submission.isSubmitted, currentRound);
+      const history: RoundRecord[] = submission.roundHistory || [];
+      const historyReviews = await Promise.all(
+        history.map(h => buildReview(h.caseId, h.answers, h.isSubmitted, h.roundNumber).catch(() => null))
+      );
+
       return NextResponse.json({
         success: true,
         review: {
           teamName: submission.teamName,
-          caseTitle: caseData.title || submission.caseId,
+          caseTitle: currentReview.caseTitle,
           isSubmitted: submission.isSubmitted,
-          questions,
+          questions: currentReview.questions,
+          roundNumber: currentRound,
+          previousRounds: historyReviews.filter(Boolean),
         },
       });
     }

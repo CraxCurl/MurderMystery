@@ -3,27 +3,102 @@ import { connectToDatabase, getInMemoryStore } from "@/lib/mongodb";
 import Submission from "@/models/Submission";
 import { clearSquadSessionCookie, getSquadSessionFromReq, setSquadSessionCookie } from "@/lib/session";
 import { loadCase, publicCase, currentConfig } from "@/lib/cases";
-import { gradeSubmission } from "@/lib/mystery";
+import { computeCumulativeTotals, gradeSubmission, RoundRecord, toPlainAnswers } from "@/lib/mystery";
 import { updateLobby } from "@/lib/lobby";
 
 export const dynamic = "force-dynamic";
 
-// Helper to fetch sorted leaderboard
+function sortLeaderboard(rows: any[]) {
+  return [...rows].sort((a: any, b: any) => {
+    const scoreA = typeof a.cumulativeScore === "number" ? a.cumulativeScore : (a.score || 0);
+    const scoreB = typeof b.cumulativeScore === "number" ? b.cumulativeScore : (b.score || 0);
+    if (scoreB !== scoreA) return scoreB - scoreA;
+    const timeA = typeof a.totalTimeTakenSeconds === "number" ? a.totalTimeTakenSeconds : (a.timeTakenSeconds || 0);
+    const timeB = typeof b.totalTimeTakenSeconds === "number" ? b.totalTimeTakenSeconds : (b.timeTakenSeconds || 0);
+    if (timeA !== timeB) return timeA - timeB;
+    return new Date(a.joinedAt || 0).getTime() - new Date(b.joinedAt || 0).getTime();
+  });
+}
+
+// Helper to fetch sorted leaderboard (safe public fields only)
 async function getLeaderboardList() {
   const { isConnected } = await connectToDatabase();
   if (isConnected) {
     const list = await Submission.find({})
-      .select("teamName caseId squadBadge score breakdown timeTakenSeconds isSubmitted teamStatus joinedAt submittedAt")
-      .sort({ score: -1, timeTakenSeconds: 1, submittedAt: 1 })
+      .select("teamName caseId squadBadge score breakdown timeTakenSeconds isSubmitted teamStatus joinedAt submittedAt cumulativeScore totalCorrectCount totalQuestionsCount totalTimeTakenSeconds roundHistory")
       .lean();
-    return list;
+    return sortLeaderboard(
+      list.map((row: any) => {
+        const { roundHistory = [], ...rest } = row;
+        return {
+          ...rest,
+          cumulativeScore: typeof row.cumulativeScore === "number" ? row.cumulativeScore : (row.score || 0),
+          totalCorrectCount: typeof row.totalCorrectCount === "number" ? row.totalCorrectCount : (row.breakdown?.correctCount || 0),
+          totalQuestionsCount: typeof row.totalQuestionsCount === "number" ? row.totalQuestionsCount : (row.breakdown?.totalQuestions || 0),
+          totalTimeTakenSeconds: typeof row.totalTimeTakenSeconds === "number" ? row.totalTimeTakenSeconds : (row.timeTakenSeconds || 0),
+          roundsPlayed: roundHistory.length + (row.isSubmitted || row.teamStatus === "ended" ? 1 : 0),
+        };
+      })
+    );
   }
   const memory = getInMemoryStore();
-  return Array.from(memory.submissions.values(), ({ teamToken, answers, ...row }) => row).sort((a, b) => {
-    if (b.score !== a.score) return b.score - a.score;
-    if (a.timeTakenSeconds !== b.timeTakenSeconds) return a.timeTakenSeconds - b.timeTakenSeconds;
-    return new Date(a.joinedAt).getTime() - new Date(b.joinedAt).getTime();
-  });
+  return sortLeaderboard(
+    Array.from(memory.submissions.values(), ({ teamToken, answers, roundHistory = [], ...row }) => ({
+      ...row,
+      cumulativeScore: typeof row.cumulativeScore === "number" ? row.cumulativeScore : (row.score || 0),
+      totalCorrectCount: typeof row.totalCorrectCount === "number" ? row.totalCorrectCount : (row.breakdown?.correctCount || 0),
+      totalQuestionsCount: typeof row.totalQuestionsCount === "number" ? row.totalQuestionsCount : (row.breakdown?.totalQuestions || 0),
+      totalTimeTakenSeconds: typeof row.totalTimeTakenSeconds === "number" ? row.totalTimeTakenSeconds : (row.timeTakenSeconds || 0),
+      roundsPlayed: roundHistory.length + (row.isSubmitted || row.teamStatus === "ended" ? 1 : 0),
+    }))
+  );
+}
+
+async function buildRoundReviews(submission: any, currentRound: number) {
+  const history: RoundRecord[] = submission.roundHistory || [];
+  const entries = [
+    ...history.map(h => ({
+      roundNumber: h.roundNumber,
+      caseId: h.caseId,
+      answers: toPlainAnswers(h.answers),
+      score: h.score || 0,
+      breakdown: h.breakdown || { correctCount: 0, totalQuestions: 0, basePoints: 0, timeBonus: 0 },
+      timeTakenSeconds: h.timeTakenSeconds || 0,
+      isSubmitted: Boolean(h.isSubmitted),
+    })),
+    {
+      roundNumber: currentRound,
+      caseId: submission.caseId,
+      answers: toPlainAnswers(submission.answers),
+      score: submission.score || 0,
+      breakdown: submission.breakdown || { correctCount: 0, totalQuestions: 0, basePoints: 0, timeBonus: 0 },
+      timeTakenSeconds: submission.timeTakenSeconds || 0,
+      isSubmitted: Boolean(submission.isSubmitted),
+    },
+  ];
+
+  const reviews = await Promise.all(
+    entries.map(async entry => {
+      try {
+        const story = await loadCase(entry.caseId);
+        return {
+          ...entry,
+          caseTitle: story.title || entry.caseId,
+          questions: (story.questions || []).map(q => ({ id: q.id, label: q.label, question: q.question })),
+          answerKey: story.answerKey || {},
+        };
+      } catch {
+        return {
+          ...entry,
+          caseTitle: entry.caseId,
+          questions: [],
+          answerKey: {},
+        };
+      }
+    })
+  );
+
+  return reviews;
 }
 
 export async function GET(request: NextRequest) {
@@ -34,12 +109,13 @@ export async function GET(request: NextRequest) {
     const teamToken = searchParams.get("teamToken") || request.headers.get("x-team-token") || session?.teamToken;
     const isPublicLeaderboardRequest = searchParams.get("leaderboard") === "true";
 
-
     if (isPublicLeaderboardRequest) {
       const config = await currentConfig();
-      if (config.roundStatus !== "ended") {
+      const totalRounds = Math.max(1, config.totalRounds || 1);
+      const currentRound = Math.max(1, config.currentRound || 1);
+      if (config.roundStatus !== "ended" || currentRound < totalRounds) {
         return NextResponse.json(
-          { success: false, error: "Leaderboard is available after the host ends the round." },
+          { success: false, error: "Leaderboard is available after the final round ends." },
           { status: 409 }
         );
       }
@@ -50,7 +126,6 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({
         success: false,
         isRemoved: true,
-
         error: "No active squad session found.",
       }, { status: 200 });
     }
@@ -58,71 +133,52 @@ export async function GET(request: NextRequest) {
     const trimmedTeam = teamName.trim();
     const { isConnected } = await connectToDatabase();
 
+    let submission: any = null;
     if (isConnected) {
-      const submission = await Submission.findOne({ teamName: trimmedTeam }).collation({ locale: "en", strength: 2 });
-      if (!submission) {
-        const response = NextResponse.json({
-          success: false,
-          isRemoved: true,
-
-          error: "Squad docket not found or reset by host.",
-        }, { status: 200 });
-        clearSquadSessionCookie(response);
-        return response;
-      }
-
-      if (submission.teamToken !== teamToken) {
-        return NextResponse.json({ success: false, error: "Unauthorized: Invalid team token." }, { status: 401 });
-      }
-
-      const config = await currentConfig();
-      const caseData = await loadCase(submission.caseId);
-      const answerKey = submission.teamStatus !== "waiting" && config.answerKeyRevealed ? (caseData.answerKey || {}) : undefined;
-
-      return NextResponse.json({
-        success: true,
-        submission,
-        roundStatus: config.roundStatus,
-        roundStartedAt: config.roundStartedAt,
-        timerDurationMinutes: config.timerDurationMinutes,
-        caseData: submission.teamStatus === "waiting" ? { title: caseData.title } : publicCase(caseData, config.releases),
-        answerKey,
-        leaderboard: config.roundStatus === "ended" ? await getLeaderboardList() : [],
-
-        serverTime: new Date().toISOString(),
-      });
+      submission = await Submission.findOne({ teamName: trimmedTeam }).collation({ locale: "en", strength: 2 });
+    } else {
+      submission = getInMemoryStore().submissions.get(trimmedTeam.toLowerCase());
     }
 
-    // Fallback in-memory
-    const memory = getInMemoryStore();
-    const submission = memory.submissions.get(trimmedTeam.toLowerCase());
     if (!submission) {
       const response = NextResponse.json({
         success: false,
         isRemoved: true,
-
         error: "Squad docket not found or reset by host.",
       }, { status: 200 });
       clearSquadSessionCookie(response);
       return response;
     }
+
     if (submission.teamToken !== teamToken) {
       return NextResponse.json({ success: false, error: "Unauthorized: Invalid team token." }, { status: 401 });
     }
 
-    const cfg = memory.config;
+    const config = await currentConfig();
+    const totalRounds = Math.max(1, config.totalRounds || 1);
+    const currentRound = Math.max(1, config.currentRound || 1);
+    const isFinalRoundEnded = config.roundStatus === "ended" && currentRound >= totalRounds;
+    const canReveal = isFinalRoundEnded && Boolean(config.answerKeyRevealed);
+
     const caseData = await loadCase(submission.caseId);
-    const answerKey = submission.teamStatus !== "waiting" && cfg.answerKeyRevealed ? (caseData.answerKey || {}) : undefined;
+    const answerKey = submission.teamStatus !== "waiting" && canReveal ? (caseData.answerKey || {}) : undefined;
+    const roundReviews = canReveal ? await buildRoundReviews(submission, currentRound) : undefined;
 
     return NextResponse.json({
       success: true,
       submission,
-      roundStatus: cfg.roundStatus || "waiting",
-      roundStartedAt: cfg.roundStartedAt || null,
-      timerDurationMinutes: cfg.timerDurationMinutes || 15,
-      caseData: submission.teamStatus === "waiting" ? { title: caseData.title } : publicCase(caseData, cfg.releases),
+      roundStatus: config.roundStatus || "waiting",
+      roundStartedAt: config.roundStartedAt || null,
+      timerDurationMinutes: config.timerDurationMinutes || 15,
+      eventName: config.eventName || "",
+      roundName: config.roundName || `Round ${currentRound}`,
+      currentRound,
+      totalRounds,
+      isFinalRoundEnded,
+      caseData: submission.teamStatus === "waiting" ? { title: caseData.title } : publicCase(caseData, config.releases),
       answerKey,
-      leaderboard: cfg.roundStatus === "ended" ? await getLeaderboardList() : [],
+      roundReviews,
+      leaderboard: isFinalRoundEnded ? await getLeaderboardList() : [],
       serverTime: new Date().toISOString(),
     });
   } catch (error: any) {
@@ -195,7 +251,15 @@ export async function POST(request: NextRequest) {
       const story = await loadCase(submission.caseId);
       const grade = gradeSubmission(story, answers, config.roundStartedAt, config.timerDurationMinutes, receivedAt);
       if ("error" in grade) return NextResponse.json({ success: false, error: grade.error }, { status: grade.status });
-      const update = { ...grade, answers, teamStatus: "submitted", isSubmitted: true, submittedAt: new Date(receivedAt).toISOString() };
+      const totals = computeCumulativeTotals(submission.roundHistory || [], grade);
+      const update = {
+        ...grade,
+        ...totals,
+        answers,
+        teamStatus: "submitted",
+        isSubmitted: true,
+        submittedAt: new Date(receivedAt).toISOString(),
+      };
       if (isConnected && "_id" in submission) {
         const saved = await Submission.findOneAndUpdate(
           { _id: submission._id, teamStatus: "active", isSubmitted: false },

@@ -132,17 +132,34 @@ export default function CaseEditor({ initial, password, busy, onSave, onClose }:
     </>}
     {tab === "Clues" && <>
       <p>Attach a PNG, JPEG or WebP up to 3 MB. Save the case within 24 hours to keep new uploads.
-        Removing a saved image takes effect when you save the case.</p>
+        Removing a saved image takes effect when you save the case. Enable <strong>Image Only</strong> to upload a clue without any title, category, timestamp, or text.</p>
       {draft.evidence.map((e, i) => <div key={e.id} className={card}>
-        <div className="flex justify-between"><strong>Clue {i+1}</strong>
-          <button className={danger} onClick={() => update(d => d.evidence.splice(i, 1))}>Remove clue</button></div>
-        <Field label="Clue title *" value={e.title} change={v => update(d => d.evidence[i].title = v)}/>
-        <div className={grid}>
-          <Field label="Category" value={e.tag} change={v => update(d => d.evidence[i].tag = v)}/>
-          <Field label="Timestamp" value={e.timestamp} change={v => update(d => d.evidence[i].timestamp = v)}/>
+        <div className="flex flex-wrap justify-between items-center gap-2">
+          <strong>Clue {i+1}{e.imageOnly ? " (Image Only)" : ""}</strong>
+          <button className={danger} onClick={() => update(d => d.evidence.splice(i, 1))}>Remove clue</button>
         </div>
-        <Field label="Clue text" rows={4} value={e.content} change={v => update(d => d.evidence[i].content = v)}/>
-        <label className="block font-bold">Clue image
+        <label className="flex items-center gap-2 font-bold border border-black bg-[#fff5e2] px-3 py-2 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={Boolean(e.imageOnly)}
+            onChange={event => update(d => {
+              d.evidence[i].imageOnly = event.target.checked;
+              if (event.target.checked) {
+                d.evidence[i].type = "IMAGE";
+              }
+            })}
+          />
+          Image Only (upload image only — no title, description, category, or timestamp)
+        </label>
+        {!e.imageOnly && <>
+          <Field label="Clue title *" value={e.title} change={v => update(d => d.evidence[i].title = v)}/>
+          <div className={grid}>
+            <Field label="Category" value={e.tag} change={v => update(d => d.evidence[i].tag = v)}/>
+            <Field label="Timestamp" value={e.timestamp} change={v => update(d => d.evidence[i].timestamp = v)}/>
+          </div>
+          <Field label="Clue text" rows={4} value={e.content} change={v => update(d => d.evidence[i].content = v)}/>
+        </>}
+        <label className="block font-bold">{e.imageOnly ? "Clue image *" : "Clue image"}
           <input className="block mt-2 w-full" type="file" accept="image/png,image/jpeg,image/webp" onChange={event => {
             const file = event.target.files?.[0];
             event.target.value = "";
@@ -155,16 +172,21 @@ export default function CaseEditor({ initial, password, busy, onSave, onClose }:
           </p>}
           <Preview key={e.imageId} id={e.imageId} password={password}/>
           <button className={danger} onClick={() => update(d => { delete d.evidence[i].imageId; delete d.evidence[i].alt; })}>Remove image</button>
-          <Field label="Image description" value={e.alt || ""} change={v => update(d => d.evidence[i].alt = v)}/>
+          {!e.imageOnly && <Field label="Image description" value={e.alt || ""} change={v => update(d => d.evidence[i].alt = v)}/>}
         </>}
         <label className="flex items-center gap-2 font-bold">
           <input type="checkbox" checked={e.hidden !== false} onChange={event => update(d => d.evidence[i].hidden = event.target.checked)}/>
           Keep hidden until the host releases this clue
         </label>
       </div>)}
-      <button className={button} onClick={() => update(d => d.evidence.push({
-        id: crypto.randomUUID(), title: "", tag: "Clue", type: "CLUE", timestamp: "", content: "", hidden: true,
-      }))}>+ Add clue</button>
+      <div className="flex flex-wrap gap-2">
+        <button className={button} onClick={() => update(d => d.evidence.push({
+          id: crypto.randomUUID(), title: "", tag: "Clue", type: "CLUE", timestamp: "", content: "", hidden: true, imageOnly: false,
+        }))}>+ Add clue</button>
+        <button className={button} onClick={() => update(d => d.evidence.push({
+          id: crypto.randomUUID(), title: "", tag: "", type: "IMAGE", timestamp: "", content: "", hidden: true, imageOnly: true,
+        }))}>+ Add image-only clue</button>
+      </div>
     </>}
     {tab === "Questions" && <>
       <p>Add at least one question. Mark the right choice using the circle beside it. Questions share 750 points equally, with up to 250 bonus points for speed.</p>

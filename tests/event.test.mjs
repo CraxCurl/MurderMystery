@@ -101,3 +101,149 @@ test("six teams play a round offline through the API handlers", async () => {
   await request(cfg, { action: "reset_round" });
   assert.equal((await request(sub, { action: "join", teamName: "Fresh" }, {})).caseId, "a");
 });
+
+test("multi-round event rotates mysteries, hides intermediate results, and preserves cases on reset", async () => {
+  const memory = {
+    config: { roundStatus: "waiting", timerDurationMinutes: 15, currentRound: 1, totalRounds: 1, eventName: "" },
+    submissions: new Map(),
+  };
+  const db = { connectToDatabase: async () => ({ isConnected: false }), getInMemoryStore: () => memory };
+  const host = { "x-admin-password": "fixture" };
+  const imports = {
+    mongoose: new mongoose.Mongoose(), "node:crypto": crypto, "./rotation": rotation,
+    "./mongodb": db, "@/lib/mongodb": db, "./mystery": mystery, "@/lib/mystery": mystery,
+    "@/models/GameConfig": {}, "@/models/Submission": {}, "next/server": { NextResponse: Response },
+    "@/lib/admin-auth": { verifyAdminAuth: req => req.headers.has("x-admin-password") },
+    "@/lib/session": { getSquadSessionFromReq: () => null, setSquadSessionCookie() { }, clearSquadSessionCookie() { } },
+  };
+  imports["./cases"] = imports["@/lib/cases"] = load("lib/cases.ts", imports);
+  imports["@/lib/lobby"] = load("lib/lobby.ts", imports);
+  const routes = new Map();
+  async function dispatch(path, { method, headers, body }) {
+    const route = path.split("?")[0];
+    if (!routes.has(route))
+      routes.set(route, load("app/api/" + route + "/route.ts", imports, { URL }));
+    return routes.get(route)[method](new Request("https://offline.invalid/api/" + path, { headers, method, body }));
+  }
+  async function request(path, body, headers = host, status = 200) {
+    const method = body ? "POST" : "GET";
+    if (method === "GET" && headers["x-team-name"])
+      path += (path.includes("?") ? "&" : "?") + "teamName=" + encodeURIComponent(headers["x-team-name"]);
+    const res = await dispatch(path, { method, headers, body: body ? JSON.stringify(body) : undefined });
+    assert.equal(res.status, status, path + " " + res.status);
+    return res.json();
+  }
+
+  const imageId = "b".repeat(32);
+  await imports["./cases"].saveImage(imageId, { mime: "image/png", bytes: Buffer.from("89504e470d0a1a0a", "hex") });
+
+  const admin = "admin/cases", cfg = "admin/config", sub = "submissions";
+  for (const id of ["c1", "c2", "c3"]) {
+    const caseJson = {
+      id, title: `Case ${id}`, subtitle: "", difficulty: "Easy",
+      victim: { name: "V", role: "", timeOfDeath: "", location: "" },
+      summary: "Story", suspects: [],
+      questions: [{ id: "q", label: "Q1", question: "Who?", options: ["A", "B"] }],
+      answerKey: { q: "B" },
+      evidence: [
+        { id: "img", title: "", tag: "", timestamp: "", type: "IMAGE", content: "", imageId, imageOnly: true, hidden: false },
+      ],
+    };
+    await request(admin, { action: "save", caseJson });
+  }
+
+  await request(cfg, { action: "update_event_name", eventName: "Mystery Fest" });
+  await request(cfg, { action: "set_total_rounds", totalRounds: 3 });
+
+  const join = async (teamName) => {
+    const data = await request(sub, { action: "join", teamName }, {});
+    return { name: teamName, headers: { "x-team-name": teamName, "x-team-token": data.teamToken } };
+  };
+  const teams = [await join("Alpha"), await join("Beta"), await join("Gamma")];
+  const played = new Map(teams.map(t => [t.name, []]));
+
+  // Projector before event shows event name, total rounds, teams, and no leaderboard
+  const projBefore = await request("projector", null, {});
+  assert.equal(projBefore.config.eventName, "Mystery Fest");
+  assert.equal(projBefore.config.totalRounds, 3);
+  assert.equal(projBefore.stats.totalTeams, 3);
+  assert.equal(projBefore.leaderboard.length, 0);
+
+  // Start Round 1
+  await request(cfg, { action: "start_round" });
+  for (const r of [1, 2, 3]) {
+    const projActive = await request("projector", null, {});
+    assert.equal(projActive.config.currentRound, r);
+    assert.equal(projActive.config.roundStatus, "active");
+    assert.equal(projActive.leaderboard.length, 0);
+    assert.equal(projActive.stats.investigatingCount, 3);
+
+    const rows = await Promise.all(teams.map(t => request(sub, null, t.headers)));
+    rows.forEach((row, i) => {
+      assert.equal(row.currentRound, r);
+      assert.equal(row.totalRounds, 3);
+      assert.equal(row.answerKey, undefined);
+      assert.equal(row.leaderboard.length, 0);
+      // Image-only clue strips all text fields for participants
+      const clue = row.caseData.evidence[0];
+      assert.equal(clue.imageOnly, true);
+      assert.equal(clue.title, "");
+      assert.equal(clue.content, "");
+      assert.equal(clue.tag, "");
+      assert.equal(clue.timestamp, "");
+      assert.ok(clue.imageUrl.includes(imageId));
+      played.get(teams[i].name).push(row.submission.caseId);
+    });
+
+    // Alpha answers correctly, Beta answers correctly, Gamma answers wrong
+    await request(sub, { action: "submit", teamName: "Alpha", answers: { q: "B" } }, teams[0].headers);
+    await request(sub, { action: "submit", teamName: "Beta", answers: { q: "B" } }, teams[1].headers);
+    await request(sub, { action: "submit", teamName: "Gamma", answers: { q: "A" } }, teams[2].headers);
+
+    await request(cfg, { action: "end_round" });
+
+    if (r < 3) {
+      // Between rounds: no leaderboard, no answers revealed, no new joins allowed
+      const between = await request(sub, null, teams[0].headers);
+      assert.equal(between.isFinalRoundEnded, false);
+      assert.equal(between.answerKey, undefined);
+      assert.equal(between.leaderboard.length, 0);
+      await request(sub + "?leaderboard=true", null, {}, 409);
+      await request(sub, { action: "join", teamName: "Late" }, {}, 409);
+      const projBetween = await request("projector", null, {});
+      assert.equal(projBetween.config.isFinalRoundEnded, false);
+      assert.equal(projBetween.leaderboard.length, 0);
+      await request(cfg, { action: "next_round" });
+    }
+  }
+
+  // Every team played all 3 unique cases with zero repeats
+  for (const t of teams) {
+    assert.equal(new Set(played.get(t.name)).size, 3, `${t.name} should play 3 unique cases`);
+  }
+
+  // After final round: cumulative leaderboard, answer keys, and all 3 round reviews revealed
+  const finalAlpha = await request(sub, null, teams[0].headers);
+  assert.equal(finalAlpha.isFinalRoundEnded, true);
+  assert.ok(finalAlpha.answerKey);
+  assert.equal(finalAlpha.roundReviews.length, 3);
+  assert.equal(finalAlpha.submission.totalCorrectCount, 3);
+  assert.equal(finalAlpha.leaderboard.length, 3);
+  assert.equal(finalAlpha.leaderboard[2].teamName, "Gamma");
+  assert.equal(finalAlpha.leaderboard[2].totalCorrectCount, 0);
+
+  const projFinal = await request("projector", null, {});
+  assert.equal(projFinal.config.isFinalRoundEnded, true);
+  assert.equal(projFinal.leaderboard.length, 3);
+  assert.equal(projFinal.leaderboard[2].teamName, "Gamma");
+
+  // Resetting the event clears teams while preserving all saved mysteries & clue images
+  await request(cfg, { action: "reset_round" });
+  const casesAfter = await request(admin);
+  assert.equal(casesAfter.cases.length, 3);
+  assert.ok(await imports["./cases"].readImage(imageId));
+  const projReset = await request("projector", null, {});
+  assert.equal(projReset.stats.totalTeams, 0);
+  assert.equal(projReset.config.currentRound, 1);
+  assert.equal(projReset.config.totalRounds, 3);
+});

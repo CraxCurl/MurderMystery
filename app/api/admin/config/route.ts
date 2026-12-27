@@ -12,18 +12,35 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: "Unauthorized. Invalid Admin Access Key." }, { status: 401 });
     }
 
-    const { action, durationMinutes, roundName, adjustSeconds } = await request.json();
-    if (["start_round", "end_round", "reset_round"].includes(action)) {
-      const result = await updateLobby({ action: action === "start_round" ? "start" : action });
+    const { action, durationMinutes, roundName, eventName, totalRounds, adjustSeconds } = await request.json();
+    if (["start_round", "end_round", "next_round", "reset_round"].includes(action)) {
+      const lobbyAction = action === "start_round" ? "start" : action;
+      const result = await updateLobby({ action: lobbyAction });
       if ("error" in result) return NextResponse.json({ success: false, error: result.error }, { status: 409 });
       return NextResponse.json(result);
     }
 
     const config = await currentConfig();
     const invalid = (error: string) => NextResponse.json({ success: false, error }, { status: 400 });
-    let patch: { timerDurationMinutes: number } | { roundName: string };
+    let patch:
+      | { timerDurationMinutes: number }
+      | { roundName: string }
+      | { eventName: string }
+      | { totalRounds: number };
+
     if (action === "update_round_name" && typeof roundName === "string" && roundName.trim()) {
-      patch = { roundName: roundName.trim() };
+      patch = { roundName: roundName.trim().slice(0, 80) };
+    } else if (action === "update_event_name" && typeof eventName === "string") {
+      patch = { eventName: eventName.trim().slice(0, 80) };
+    } else if (action === "set_total_rounds") {
+      if (config.roundStatus !== "waiting") {
+        return NextResponse.json({ success: false, error: "Total rounds can only be changed before the event starts." }, { status: 409 });
+      }
+      const count = Number(totalRounds);
+      if (!Number.isInteger(count) || count < 1 || count > 20) {
+        return invalid("Choose between 1 and 20 rounds.");
+      }
+      patch = { totalRounds: count };
     } else if (action === "adjust_time" || action === "set_duration") {
       if (action === "adjust_time" && ![300, -300].includes(adjustSeconds)) return invalid("Invalid time adjustment.");
       const minutes = action === "adjust_time" ? config.timerDurationMinutes + adjustSeconds / 60 : durationMinutes;
