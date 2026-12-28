@@ -7,7 +7,6 @@ import confetti from "canvas-confetti";
 import {
   Clock,
   RefreshCw,
-  Trophy,
   CheckCircle2,
 } from "lucide-react";
 import SquadIconDisplay from "@/components/SquadIconDisplay";
@@ -19,11 +18,7 @@ function SubmittedContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const teamNameFromQuery = searchParams.get("teamName") || "";
-  const [teamName, setTeamName] = useState(
-    teamNameFromQuery || (typeof window !== "undefined" ? localStorage.getItem("aimurdle_team_name") : "") || "Special Sleuths"
-  );
   const [teamToken, setTeamToken] = useState("");
-  const [showLeaderboard, setShowLeaderboard] = useState(false);
 
   // Prevent Browser Back Button from leaving the submitted page
   useEffect(() => {
@@ -38,7 +33,6 @@ function SubmittedContent() {
   useEffect(() => {
     const name = teamNameFromQuery || localStorage.getItem("aimurdle_team_name") || "";
     const token = localStorage.getItem(`aimurdle_team_token_${name}`) || localStorage.getItem("aimurdle_current_token") || "";
-    setTeamName(name);
     setTeamToken(token);
   }, [teamNameFromQuery]);
 
@@ -119,12 +113,6 @@ function SubmittedContent() {
   };
 
   const isRemovedOrMissing = !submission || subRes?.isRemoved;
-  const leaderboardList: any[] = subRes?.leaderboard || [];
-  const squadRankIndex = leaderboardList.findIndex(
-    (item: any) => item.teamName?.toLowerCase().trim() === submission?.teamName?.toLowerCase().trim()
-  );
-  const squadRank = squadRankIndex === -1 ? null : squadRankIndex + 1;
-  const totalSquads = leaderboardList.length;
 
   // ── ENDING / THANKS FOR PLAYING SCREEN (When squad is removed or lobby reset) ──
   if (isRemovedOrMissing) {
@@ -156,29 +144,7 @@ function SubmittedContent() {
     );
   }
 
-  const displayScore =
-    typeof submission.cumulativeScore === "number" ? submission.cumulativeScore : (submission.score || 0);
-  const displayCorrect =
-    typeof submission.totalCorrectCount === "number"
-      ? submission.totalCorrectCount
-      : (submission.breakdown?.correctCount || 0);
-  const displayTotalQuestions =
-    typeof submission.totalQuestionsCount === "number" && submission.totalQuestionsCount > 0
-      ? submission.totalQuestionsCount
-      : (caseData?.questions?.length || submission.breakdown?.totalQuestions || 0);
-  const displayTime =
-    typeof submission.totalTimeTakenSeconds === "number"
-      ? submission.totalTimeTakenSeconds
-      : (submission.timeTakenSeconds || 0);
-
   const roundReviews: any[] = subRes?.roundReviews || [];
-
-  const podiumRowClass = (index: number, isSelf: boolean) => {
-    if (index === 0) return "bg-[#f5c542]/40 font-black";
-    if (index === 1) return "bg-[#d1d5db]/50 font-black";
-    if (index === 2) return "bg-[#d99559]/40 font-black";
-    return isSelf ? "bg-[#fff5e2] font-black" : "";
-  };
 
   return (
     <div className="flex-1 flex flex-col items-center justify-center p-4 md:py-8 max-w-[680px] w-[94%] mx-auto font-mono text-black">
@@ -216,7 +182,7 @@ function SubmittedContent() {
                 ROUND {currentRound + 1} OF {totalRounds}
               </div>
               <p className="text-xs text-black pt-1">
-                A new mystery dossier will be assigned automatically. Your squad stays registered with cumulative scores sealed until the final round.
+                Your squad stays registered. The next mystery will open automatically.
               </p>
             </div>
 
@@ -263,9 +229,7 @@ function SubmittedContent() {
 
             <p className="text-xs leading-relaxed text-black max-w-md mx-auto">
               Your sworn deductions for Round {currentRound} have been officially timestamped and locked in the crime docket.
-              {totalRounds > 1
-                ? " Scores, rankings, and correct answers remain sealed until the final round concludes."
-                : " Awaiting the Chief Inspector to unlock the solution key."}
+              Official solutions will be available when the event ends.
             </p>
 
             <div className="p-4 border-2 border-black bg-[#f5f5f5] space-y-2">
@@ -280,7 +244,7 @@ function SubmittedContent() {
               <p className="text-[11px] text-[#6b7280]">
                 {totalRounds > 1 && currentRound < totalRounds
                   ? "This screen will update automatically when the host ends the round."
-                  : "Scores and deduction matrix will appear automatically once revealed."}
+                  : "The official solutions will appear here when the event ends."}
               </p>
             </div>
           </div>
@@ -298,53 +262,10 @@ function SubmittedContent() {
               </h1>
             </div>
 
-            {/* Scorecard */}
-            <div className="p-5 border-2 border-black bg-[#fff5e2] shadow-[4px_4px_0px_#000000] text-center space-y-2">
-              {squadRank && (
-                <div className="inline-block px-3 py-1 bg-[#A30B37] text-white border-2 border-black text-xs font-black uppercase tracking-wider shadow-[2px_2px_0px_#000] mb-1">
-                  RANK #{squadRank} OF {totalSquads} SQUADS
-                </div>
-              )}
-              <div className="flex items-center justify-center space-x-2">
-                <div className="w-7 h-7 border border-black bg-white flex items-center justify-center">
-                  <SquadIconDisplay iconId={submission.squadBadge} className="w-4 h-4 text-black" />
-                </div>
-                <span className="text-sm font-black uppercase text-black">
-                  {submission.teamName}
-                </span>
-              </div>
-
-              <div className="text-3xl md:text-4xl font-black text-black tracking-tight">
-                {displayScore} <span className="text-base font-bold text-[#6b7280]">PTS</span>
-              </div>
-
-              <div className="flex justify-center flex-wrap gap-x-4 gap-y-1 text-xs font-bold border-t border-black pt-2 text-[#6b7280]">
-                <span>
-                  {totalRounds > 1 ? "TOTAL CORRECT:" : "CORRECT:"}{" "}
-                  <strong className="text-[#A30B37]">
-                    {displayCorrect} / {displayTotalQuestions}
-                  </strong>
-                </span>
-                <span>•</span>
-                <span>
-                  {totalRounds > 1 ? "TOTAL TIME:" : "TIME:"}{" "}
-                  <strong className="text-black">{displayTime}s</strong>
-                </span>
-              </div>
-            </div>
-
-            <button
-              onClick={() => setShowLeaderboard(true)}
-              className="w-full py-3 bg-[#fff5e2] hover:bg-black hover:text-white border-2 border-black font-black text-xs uppercase tracking-wider flex items-center justify-center space-x-2 shadow-[3px_3px_0px_#000] active:translate-x-[1px] active:translate-y-[1px] transition"
-            >
-              <Trophy className="w-4 h-4 text-[#A30B37]" />
-              <span>[ VIEW FINAL LEADERBOARD ]</span>
-            </button>
-
             {/* Deduction Verification Logic Grid(s) */}
             <div className="space-y-4">
               <h3 className="text-xs font-black uppercase tracking-wider text-black">
-                [ DEDUCTION VERIFICATION MATRIX ]
+                [ CASE SOLUTIONS ]
               </h3>
 
               {(roundReviews.length > 0
@@ -353,20 +274,13 @@ function SubmittedContent() {
                     roundNumber: currentRound,
                     caseTitle: caseData?.title || caseId,
                     questions: caseData?.questions || [],
-                    answers: submission.answers || {},
                     answerKey: subRes?.answerKey || {},
-                    score: submission.score || 0,
-                    breakdown: submission.breakdown || { correctCount: 0, totalQuestions: 0 },
-                    timeTakenSeconds: submission.timeTakenSeconds || 0,
                   }]
               ).map((review: any) => (
                 <div key={review.roundNumber} className="space-y-1.5">
                   {totalRounds > 1 && (
                     <div className="flex flex-wrap justify-between items-center gap-2 text-[11px] font-black uppercase bg-[#f5f5f5] border-2 border-black px-3 py-1.5">
                       <span>ROUND {review.roundNumber}: {review.caseTitle}</span>
-                      <span className="text-[#A30B37]">
-                        {review.score || 0} PTS · {review.breakdown?.correctCount || 0}/{review.questions?.length || 0} · {review.timeTakenSeconds || 0}s
-                      </span>
                     </div>
                   )}
                   <div className="border-2 border-black overflow-x-auto bg-white">
@@ -374,40 +288,16 @@ function SubmittedContent() {
                       <thead>
                         <tr className="border-b-2 border-black bg-[#f5f5f5] text-black">
                           <th className="p-2.5 font-bold uppercase w-1/4">Question</th>
-                          <th className="p-2.5 font-bold uppercase w-1/3">Your Deduction</th>
                           <th className="p-2.5 font-bold uppercase w-1/3">Official Solution</th>
-                          <th className="p-2.5 font-bold uppercase text-center w-20">Result</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-black">
                         {(review.questions || []).map((q: any) => {
-                          const userChoice = review.answers?.[q.id];
                           const masterAns = review.answerKey?.[q.id];
-                          const clean = (s?: string) => s?.trim().toLowerCase().replace(/[\s\-_:'"]/g, "") || "";
-                          const isCorrect = userChoice && masterAns ? clean(userChoice) === clean(masterAns) : false;
-
                           return (
                             <tr key={q.id} className="hover:bg-[#fff5e2]">
-                              <td className="p-2.5 font-bold uppercase text-black">{q.label}</td>
-                              <td className="p-2.5 text-black">{userChoice || "—"}</td>
+                              <td className="p-2.5 font-bold uppercase text-black">{q.question || q.label}</td>
                               <td className="p-2.5 text-[#6b7280]">{masterAns || "—"}</td>
-                              <td className="p-2.5 text-center">
-                                {masterAns ? (
-                                  isCorrect ? (
-                                    <span className="inline-block whitespace-nowrap px-2 py-1 border-2 border-black bg-[#A30B37] text-white text-[10px] font-black uppercase tracking-wide">
-                                      CORRECT
-                                    </span>
-                                  ) : (
-                                    <span className="inline-block whitespace-nowrap px-2 py-1 border-2 border-black bg-[#f5f5f5] text-[#6b7280] text-[10px] font-black uppercase tracking-wide">
-                                      WRONG
-                                    </span>
-                                  )
-                                ) : (
-                                  <span className="inline-block whitespace-nowrap px-2 py-1 border-2 border-black bg-[#f5f5f5] text-[#6b7280] text-[10px] font-black uppercase">
-                                    —
-                                  </span>
-                                )}
-                              </td>
                             </tr>
                           );
                         })}
@@ -420,59 +310,6 @@ function SubmittedContent() {
           </div>
         )}
       </div>
-
-      {showLeaderboard && isFinalRoundEnded && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60">
-          <div className="w-full max-w-xl max-h-[85vh] overflow-y-auto bg-white border-[3px] border-black p-5 shadow-[6px_6px_0px_#000] font-mono text-black">
-            <div className="flex items-center justify-between border-b-2 border-black pb-3 mb-4">
-              <h3 className="text-sm font-black uppercase flex items-center gap-2">
-                <Trophy className="w-4 h-4 text-[#A30B37]" />
-                Final Cumulative Leaderboard
-              </h3>
-              <button
-                onClick={() => setShowLeaderboard(false)}
-                className="w-7 h-7 border-2 border-black bg-white hover:bg-black hover:text-white font-bold text-xs shadow-[2px_2px_0px_#000]"
-                title="Close leaderboard"
-              >
-                ✕
-              </button>
-            </div>
-            <div className="border-2 border-black overflow-x-auto">
-              <table className="w-full text-left text-xs border-collapse">
-                <thead>
-                  <tr className="border-b-2 border-black bg-[#f5f5f5] font-bold uppercase">
-                    <th className="p-2.5">Rank</th>
-                    <th className="p-2.5">Squad</th>
-                    <th className="p-2.5 text-center">Correct</th>
-                    <th className="p-2.5 text-center">Time</th>
-                    <th className="p-2.5 text-right">Score</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-black">
-                  {leaderboardList.map((item: any, index: number) => {
-                    const isSelf = item.teamName?.toLowerCase().trim() === submission.teamName?.toLowerCase().trim();
-                    const itemScore = typeof item.cumulativeScore === "number" ? item.cumulativeScore : (item.score || 0);
-                    const itemCorrect = typeof item.totalCorrectCount === "number" ? item.totalCorrectCount : (item.breakdown?.correctCount || 0);
-                    const itemTime = typeof item.totalTimeTakenSeconds === "number" ? item.totalTimeTakenSeconds : (item.timeTakenSeconds || 0);
-                    return (
-                      <tr key={item.teamName} className={podiumRowClass(index, isSelf)}>
-                        <td className="p-2.5">
-                          #{index + 1}
-                          {index === 0 ? " 🥇" : index === 1 ? " 🥈" : index === 2 ? " 🥉" : ""}
-                        </td>
-                        <td className="p-2.5 uppercase">{item.teamName}</td>
-                        <td className="p-2.5 text-center text-[#A30B37]">{itemCorrect}</td>
-                        <td className="p-2.5 text-center text-[#6b7280]">{itemTime}s</td>
-                        <td className="p-2.5 text-right">{itemScore} PTS</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
