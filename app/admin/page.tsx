@@ -89,8 +89,10 @@ export default function AdminPage() {
   const submissions = subData?.submissions || [];
   const config = configData?.config;
   const availableCases: Array<{ id: string; title: string }> = casesData?.cases || [];
+  const activeCaseId: string = casesData?.activeCaseId || availableCases[0]?.id || "";
+  const activeCaseTitle = availableCases.find(c => c.id === activeCaseId)?.title || "Unselected";
 
-  const ready = availableCases.length > 0;
+  const ready = availableCases.length > 0 && Boolean(activeCaseId);
   const currentRound = Math.max(1, Number(config?.currentRound || 1));
   const totalRounds = Math.max(1, Number(config?.totalRounds || 1));
   const roundStatus = config?.roundStatus || "waiting";
@@ -393,7 +395,15 @@ export default function AdminPage() {
         </div>
 
         {casesError || casesData?.error ? <p role="alert">Case library unavailable. Reload to retry.</p> :
-          <CaseLibrary data={casesData} password={adminPassword} waiting={roundStatus === "waiting"}/>}
+          <CaseLibrary
+            data={casesData}
+            password={adminPassword}
+            waiting={roundStatus === "waiting"}
+            canSelectCase={roundStatus === "waiting" || isBetweenRounds}
+            targetRound={isBetweenRounds ? currentRound + 1 : currentRound}
+            totalRounds={totalRounds}
+            roundStatus={roundStatus}
+          />}
 
         {/* ── MAIN CONTROL ROW ────────────────────────────────────────── */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
@@ -445,7 +455,7 @@ export default function AdminPage() {
               {roundStatus === "waiting" && (
                 <button
                   disabled={!ready}
-                  onClick={() => sendConfigAction({ action: "start_round" }, `Round 1 of ${totalRounds} started.`)}
+                  onClick={() => sendConfigAction({ action: "start_round", caseId: activeCaseId }, `Round 1 of ${totalRounds} started.`)}
                   className="w-full py-3 bg-[#A30B37] hover:bg-[#85082c] text-white border-[3px] border-black text-sm font-black uppercase flex items-center justify-center gap-2 shadow-[3px_3px_0px_#000] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none transition disabled:opacity-40"
                 >
                   <Play className="w-4 h-4" />
@@ -472,11 +482,13 @@ export default function AdminPage() {
               {isBetweenRounds && (
                 <div className="space-y-2">
                   <p className="border-2 border-black bg-[#fff5e2] p-3 text-center text-xs font-bold uppercase text-black">
-                    Round {currentRound} complete. Teams stay registered — scores & answers remain hidden until Round {totalRounds} finishes.
+                    Round {currentRound} complete. Teams stay registered with cumulative scores saved.
+                    <br />
+                    <span className="text-[#A30B37]">Selected for Round {currentRound + 1}: {activeCaseTitle}</span>
                   </p>
                   <button
                     disabled={!ready}
-                    onClick={() => sendConfigAction({ action: "next_round" }, `Round ${currentRound + 1} of ${totalRounds} started.`)}
+                    onClick={() => sendConfigAction({ action: "next_round", caseId: activeCaseId }, `Round ${currentRound + 1} of ${totalRounds} started.`)}
                     className="w-full py-3 bg-[#A30B37] hover:bg-[#85082c] text-white border-[3px] border-black text-sm font-black uppercase flex items-center justify-center gap-2 shadow-[3px_3px_0px_#000] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none transition disabled:opacity-40"
                   >
                     <ArrowRight className="w-4 h-4" />
@@ -563,7 +575,7 @@ export default function AdminPage() {
                 </span>
               </div>
               <p className="text-[11px] text-[#6b7280] leading-relaxed">
-                Select how many rounds to play before starting the event. Teams register once and automatically rotate to a different mystery each round.
+                Select how many rounds to play before starting the event. Teams register once, receive the same selected mystery simultaneously each round, and keep cumulative scores across all rounds.
               </p>
               <div className="flex gap-2 items-center">
                 <input
@@ -589,9 +601,9 @@ export default function AdminPage() {
                   Reset event to change total rounds.
                 </p>
               )}
-              {availableCases.length > 0 && totalRounds > availableCases.length && (
-                <p className="text-[10px] font-bold text-[#A30B37] bg-[#fff5e2] border border-black p-2">
-                  Note: {totalRounds} rounds configured with {availableCases.length} case(s). Cases will avoid repeating until all have been played, then cycle.
+              {availableCases.length > 0 && (
+                <p className="text-[10px] font-bold text-black bg-[#fff5e2] border border-black p-2 uppercase">
+                  Common case ({isBetweenRounds ? `Round ${currentRound + 1}` : `Round ${currentRound}`}): <span className="text-[#A30B37]">{activeCaseTitle}</span>
                 </p>
               )}
             </div>
@@ -726,23 +738,9 @@ export default function AdminPage() {
                         </td>
 
                         <td className="p-3">
-                          <select
-                            value={s.caseId || ""}
-                            disabled={status !== "waiting" || s.isSubmitted}
-                            onChange={async (event) => {
-                              const result = await sendSubUpdate({ action: "assign_case", teamName: s.teamName, caseId: event.target.value });
-                              if (!result.success) setReviewError(result.error || "Unable to update assigned case.");
-                            }}
-                            className="w-full min-w-[150px] border-2 border-black bg-white px-2 py-1 text-[10px] font-bold uppercase text-[#A30B37] outline-none disabled:cursor-not-allowed disabled:bg-[#f5f5f5] disabled:text-[#6b7280]"
-                            title={status === "waiting" && !s.isSubmitted ? "Swap cases within this group of waiting squads" : "Cases can only be changed before the round starts"}
-                          >
-                            {availableCases.map((caseFile) => (
-                              <option key={caseFile.id} value={caseFile.id}>{caseFile.title}</option>
-                            ))}
-                            {!availableCases.some((caseFile) => caseFile.id === s.caseId) && (
-                              <option value={s.caseId}>{s.caseId?.replace(/-/g, " ") || "—"}</option>
-                            )}
-                          </select>
+                          <span className="inline-block border border-black bg-[#f5f5f5] px-2 py-1 text-[10px] font-bold uppercase text-black">
+                            {caseName(s.caseId)}
+                          </span>
                         </td>
 
                         <td className="p-3 text-center">

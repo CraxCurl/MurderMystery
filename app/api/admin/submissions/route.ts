@@ -145,9 +145,10 @@ export async function POST(request: NextRequest) {
     }
 
     if (action === "assign_case") {
-      const result = await updateLobby({ action: "swap", teamName: submission.teamName, caseId });
-      if ("error" in result) return NextResponse.json({ success: false, error: result.error }, { status: 409 });
-      return NextResponse.json(result);
+      return NextResponse.json(
+        { success: false, error: "All teams receive the same mystery in each round. Select the common case in the Case Library." },
+        { status: 409 }
+      );
     }
 
     if (action === "answer_review") {

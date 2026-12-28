@@ -13,6 +13,7 @@ import {
   Sparkles,
   CheckCircle2,
   Lock,
+  BellRing,
 } from "lucide-react";
 import SquadIconDisplay from "@/components/SquadIconDisplay";
 
@@ -30,11 +31,26 @@ export default function ProjectorPage() {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [timeLeftSeconds, setTimeLeftSeconds] = useState<number>(900);
   const [showCeremony, setShowCeremony] = useState(false);
+  const [recentClueAlert, setRecentClueAlert] = useState<string>("");
+  const seenCluesRef = useRef<Set<string>>(new Set());
+  const seenRoundRef = useRef<number>(0);
   const confettiFiredRef = useRef(false);
 
   const config = data?.config;
   const stats = data?.stats || { totalTeams: 0, waitingCount: 0, investigatingCount: 0, submittedCount: 0 };
   const teams: Array<{ teamName: string; squadBadge: string; status: string }> = data?.teams || [];
+  const revealedClues: Array<{
+    id: string;
+    title: string;
+    tag: string;
+    timestamp: string;
+    type: string;
+    content: string;
+    alt?: string;
+    imageOnly?: boolean;
+    releasedAt?: number;
+    imageUrl?: string;
+  }> = data?.revealedClues || [];
   const leaderboard: Array<{
     teamName: string;
     squadBadge: string;
@@ -121,6 +137,33 @@ export default function ProjectorPage() {
       fireConfettiBurst();
     }
   }, [isFinalRoundEnded]);
+
+  // Highlight newly revealed clues live during active rounds
+  useEffect(() => {
+    if (roundStatus !== "active") {
+      seenCluesRef.current = new Set();
+      seenRoundRef.current = 0;
+      setRecentClueAlert("");
+      return;
+    }
+    if (seenRoundRef.current !== currentRound) {
+      seenRoundRef.current = currentRound;
+      seenCluesRef.current = new Set(revealedClues.map(c => c.id));
+      return;
+    }
+    const newlyReleased = revealedClues.filter(c => !seenCluesRef.current.has(c.id));
+    if (newlyReleased.length > 0) {
+      newlyReleased.forEach(c => seenCluesRef.current.add(c.id));
+      const label = newlyReleased.map(c => c.title?.trim() || "Image clue").join(" · ");
+      setRecentClueAlert(label);
+    }
+  }, [revealedClues, roundStatus, currentRound]);
+
+  useEffect(() => {
+    if (!recentClueAlert) return;
+    const t = setTimeout(() => setRecentClueAlert(""), 8000);
+    return () => clearTimeout(t);
+  }, [recentClueAlert]);
 
   const winner = leaderboard[0];
   const topThree = leaderboard.slice(0, 3);
@@ -276,47 +319,52 @@ export default function ProjectorPage() {
 
       {/* ── STATE 2: DURING EACH ROUND ────────────────────────────────── */}
       {roundStatus === "active" && (
-        <main className="flex-1 w-full max-w-6xl mx-auto flex flex-col items-center justify-center space-y-8 text-center">
-          <div className="space-y-3">
+        <main className="flex-1 w-full max-w-6xl mx-auto flex flex-col items-center justify-start space-y-6 text-center">
+          <div className="space-y-2">
             <span className="inline-block px-5 py-2 border-[3px] border-black bg-[#A30B37] text-white text-lg md:text-2xl font-black uppercase tracking-widest shadow-[4px_4px_0px_#000]">
               ROUND {currentRound} OF {totalRounds}
             </span>
             <h1 className="text-3xl md:text-5xl font-black uppercase tracking-wide text-black">
               {eventTitle}
             </h1>
+            {config?.activeCaseTitle && (
+              <p className="text-sm md:text-lg font-bold uppercase tracking-wider text-[#6b7280]">
+                {config.activeCaseTitle}
+              </p>
+            )}
           </div>
 
           {/* Synchronized Giant Countdown Timer */}
           <div
-            className={`inline-flex items-center space-x-5 px-10 md:px-16 py-6 md:py-8 border-[5px] border-black shadow-[8px_8px_0px_#000] ${
+            className={`inline-flex items-center space-x-5 px-10 md:px-16 py-5 md:py-7 border-[5px] border-black shadow-[8px_8px_0px_#000] ${
               timeLeftSeconds < 180 ? "bg-[#A30B37] text-white" : "bg-[#fff5e2] text-black"
             }`}
           >
-            <Clock className={`w-12 h-12 md:w-16 md:h-16 ${timeLeftSeconds < 180 ? "animate-pulse" : ""}`} />
-            <span className="text-6xl sm:text-7xl md:text-9xl font-black tracking-widest tabular-nums">
+            <Clock className={`w-10 h-10 md:w-14 md:h-14 ${timeLeftSeconds < 180 ? "animate-pulse" : ""}`} />
+            <span className="text-6xl sm:text-7xl md:text-8xl font-black tracking-widest tabular-nums">
               {formatTime(timeLeftSeconds)}
             </span>
           </div>
 
-          {/* Team Status Counters — NO scores, rankings, clues, or answers */}
-          <div className="w-full max-w-4xl grid grid-cols-1 sm:grid-cols-3 gap-5">
-            <div className="bg-white border-[3px] border-black p-6 shadow-[5px_5px_0px_#000]">
-              <div className="text-5xl md:text-6xl font-black text-black">{stats.totalTeams}</div>
-              <div className="text-xs md:text-sm font-black uppercase tracking-widest text-[#6b7280] mt-2">
+          {/* Team Status Counters — NO scores, rankings, or answers */}
+          <div className="w-full max-w-4xl grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="bg-white border-[3px] border-black p-5 shadow-[5px_5px_0px_#000]">
+              <div className="text-4xl md:text-5xl font-black text-black">{stats.totalTeams}</div>
+              <div className="text-xs md:text-sm font-black uppercase tracking-widest text-[#6b7280] mt-1">
                 TOTAL TEAMS
               </div>
             </div>
 
-            <div className="bg-white border-[3px] border-black p-6 shadow-[5px_5px_0px_#000]">
-              <div className="text-5xl md:text-6xl font-black text-black">{stats.investigatingCount}</div>
-              <div className="text-xs md:text-sm font-black uppercase tracking-widest text-[#6b7280] mt-2">
+            <div className="bg-white border-[3px] border-black p-5 shadow-[5px_5px_0px_#000]">
+              <div className="text-4xl md:text-5xl font-black text-black">{stats.investigatingCount}</div>
+              <div className="text-xs md:text-sm font-black uppercase tracking-widest text-[#6b7280] mt-1">
                 INVESTIGATING
               </div>
             </div>
 
-            <div className="bg-[#fff5e2] border-[3px] border-black p-6 shadow-[5px_5px_0px_#000]">
-              <div className="text-5xl md:text-6xl font-black text-[#A30B37]">{stats.submittedCount}</div>
-              <div className="text-xs md:text-sm font-black uppercase tracking-widest text-black mt-2">
+            <div className="bg-[#fff5e2] border-[3px] border-black p-5 shadow-[5px_5px_0px_#000]">
+              <div className="text-4xl md:text-5xl font-black text-[#A30B37]">{stats.submittedCount}</div>
+              <div className="text-xs md:text-sm font-black uppercase tracking-widest text-black mt-1">
                 SUBMITTED
               </div>
             </div>
@@ -324,7 +372,7 @@ export default function ProjectorPage() {
 
           {/* Submission Progress Bar */}
           <div className="w-full max-w-4xl space-y-2">
-            <div className="w-full h-6 border-[3px] border-black bg-white shadow-[3px_3px_0px_#000] overflow-hidden">
+            <div className="w-full h-5 border-[3px] border-black bg-white shadow-[3px_3px_0px_#000] overflow-hidden">
               <div
                 className="h-full bg-[#A30B37] transition-all duration-500"
                 style={{ width: `${submittedPct}%` }}
@@ -338,6 +386,78 @@ export default function ProjectorPage() {
               <span>{submittedPct}% SUBMITTED</span>
             </div>
           </div>
+
+          {/* Live Revealed Clue Alert Banner */}
+          {recentClueAlert && (
+            <div
+              role="status"
+              className="w-full max-w-5xl border-[4px] border-black bg-[#A30B37] text-white p-4 shadow-[6px_6px_0px_#000] flex items-center justify-center gap-3 animate-pulse"
+            >
+              <BellRing className="w-6 h-6 flex-shrink-0" />
+              <span className="text-sm md:text-lg font-black uppercase tracking-wider">
+                NEW CLUE REVEALED: {recentClueAlert}
+              </span>
+            </div>
+          )}
+
+          {/* Live Revealed Clues (Synchronized with all teams) */}
+          {revealedClues.length > 0 && (
+            <section className="w-full max-w-6xl bg-white border-[4px] border-black p-5 md:p-6 shadow-[6px_6px_0px_#000] text-left space-y-4">
+              <div className="flex flex-wrap justify-between items-center gap-2 border-b-2 border-black pb-2">
+                <h2 className="text-sm md:text-base font-black uppercase flex items-center gap-2">
+                  <BellRing className="w-4 h-4 text-[#A30B37]" />
+                  <span>REVEALED CLUES ({revealedClues.length})</span>
+                </h2>
+                <span className="text-[11px] font-bold uppercase text-[#6b7280]">
+                  LIVE · SYNCHRONIZED WITH ALL TEAMS
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {revealedClues.map((ev, idx) =>
+                  ev.imageOnly && ev.imageUrl ? (
+                    <div
+                      key={ev.id}
+                      className="border-[3px] border-black bg-white shadow-[4px_4px_0px_#000] overflow-hidden flex items-center justify-center"
+                    >
+                      <img
+                        src={ev.imageUrl}
+                        alt="Clue image"
+                        className="w-full max-h-[420px] object-contain bg-[#fbfbf9]"
+                      />
+                    </div>
+                  ) : (
+                    <div
+                      key={ev.id}
+                      className="p-4 border-[3px] border-black bg-[#fbfbf9] shadow-[4px_4px_0px_#000] space-y-2"
+                    >
+                      <div className="flex flex-wrap justify-between items-center gap-1.5 border-b border-black pb-1.5">
+                        <span className="text-xs md:text-sm font-black uppercase text-black">
+                          <span className="text-[#A30B37] mr-1.5">CLUE #{idx + 1}:</span>
+                          {ev.title}
+                        </span>
+                        <span className="text-[10px] font-bold uppercase text-[#6b7280]">
+                          {ev.tag ? `[${ev.tag}] ` : ""}{ev.timestamp}
+                        </span>
+                      </div>
+                      {ev.imageUrl && (
+                        <img
+                          src={ev.imageUrl}
+                          alt={ev.alt || ev.title}
+                          className="w-full max-h-[320px] object-contain border border-black bg-white"
+                        />
+                      )}
+                      {ev.content && (
+                        <pre className="p-3 bg-white border border-black text-xs md:text-sm font-mono text-black whitespace-pre-wrap leading-relaxed overflow-x-auto">
+                          {ev.content}
+                        </pre>
+                      )}
+                    </div>
+                  )
+                )}
+              </div>
+            </section>
+          )}
         </main>
       )}
 

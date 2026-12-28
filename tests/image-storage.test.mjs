@@ -142,6 +142,7 @@ test("MongoDB removes only unshared bytes within the case transaction", async ()
 
 test("image delivery checks case access and release before returning stored bytes", async () => {
   let released = false;
+  let roundStatus = "waiting";
   const route = load("app/api/clue-images/[id]/route.ts", {
     "@/lib/admin-auth": { verifyAdminAuth: () => false },
     "@/lib/mystery": mystery,
@@ -153,7 +154,7 @@ test("image delivery checks case access and release before returning stored byte
     "@/models/Submission": {},
     "@/lib/cases": {
       loadCase: async id => ({ id, evidence: [{ id: "clue", imageId: first, hidden: true }] }),
-      currentConfig: async () => ({ releases: { c_a: { e_clue: released } } }),
+      currentConfig: async () => ({ caseId: "a", roundStatus, releases: { c_a: { e_clue: released } } }),
       readImage: async () => image,
     },
   });
@@ -164,4 +165,28 @@ test("image delivery checks case access and release before returning stored byte
   const response = await get(first);
   assert.equal(response.headers.get("Content-Type"), "image/png");
   assert.deepEqual(Buffer.from(await response.arrayBuffer()), png);
+
+  // Unauthenticated projector request succeeds ONLY for released clues on the active common case
+  const projRoute = load("app/api/clue-images/[id]/route.ts", {
+    "@/lib/admin-auth": { verifyAdminAuth: () => false },
+    "@/lib/mystery": mystery,
+    "@/lib/session": { getSquadSessionFromReq: () => null },
+    "@/lib/mongodb": {
+      connectToDatabase: async () => ({ isConnected: false }),
+      getInMemoryStore: () => ({ submissions: new Map() }),
+    },
+    "@/models/Submission": {},
+    "@/lib/cases": {
+      loadCase: async id => ({ id, evidence: [{ id: "clue", imageId: first, hidden: true }] }),
+      currentConfig: async () => ({ caseId: "a", roundStatus, releases: { c_a: { e_clue: released } } }),
+      readImage: async () => image,
+    },
+  });
+  const projGet = id => projRoute.GET({}, { params: { id } });
+  released = false;
+  roundStatus = "active";
+  assert.equal((await projGet(first)).status, 404);
+  released = true;
+  assert.equal((await projGet(first)).status, 200);
+  assert.equal((await projGet(second)).status, 404);
 });

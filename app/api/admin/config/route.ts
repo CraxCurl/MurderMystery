@@ -12,10 +12,16 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: "Unauthorized. Invalid Admin Access Key." }, { status: 401 });
     }
 
-    const { action, durationMinutes, roundName, eventName, totalRounds, adjustSeconds } = await request.json();
-    if (["start_round", "end_round", "next_round", "reset_round"].includes(action)) {
+    const { action, durationMinutes, roundName, eventName, totalRounds, adjustSeconds, caseId } = await request.json();
+    if (["start_round", "end_round", "next_round", "reset_round", "select_case"].includes(action)) {
       const lobbyAction = action === "start_round" ? "start" : action;
-      const result = await updateLobby({ action: lobbyAction });
+      const payload =
+        lobbyAction === "select_case"
+          ? { action: "select_case" as const, caseId }
+          : lobbyAction === "next_round" || lobbyAction === "start"
+          ? { action: lobbyAction as "next_round" | "start", caseId }
+          : { action: lobbyAction as "end_round" | "reset_round" };
+      const result = await updateLobby(payload);
       if ("error" in result) return NextResponse.json({ success: false, error: result.error }, { status: 409 });
       return NextResponse.json(result);
     }

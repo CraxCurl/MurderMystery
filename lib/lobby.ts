@@ -5,16 +5,15 @@ import Submission from "@/models/Submission";
 import { caseIds, currentConfig, saveCase } from "./cases";
 import { connectToDatabase, getInMemoryStore } from "./mongodb";
 import { computeCumulativeTotals, Mystery, RoundRecord, toPlainAnswers } from "./mystery";
-import { assignNextRoundCases, rotateCases } from "./rotation";
 
 type Change =
   | { action: "join"; teamName: string; squadBadge: string }
   | { action: "save"; story: Mystery }
-  | { action: "swap"; teamName: string; caseId: string }
+  | { action: "select_case"; caseId: string }
   | { action: "end_round" }
-  | { action: "next_round" }
+  | { action: "next_round"; caseId?: string }
   | { action: "reset_round" }
-  | { action: "start" };
+  | { action: "start"; caseId?: string };
 
 type Result = { error: string } | { success: true; caseId?: string; teamToken?: string };
 
@@ -43,8 +42,15 @@ function buildHistoryEntry(team: any, roundNumber: number): RoundRecord {
   };
 }
 
+function resolveCommonCaseId(ids: string[], preferred?: string | null, fallback?: string | null): string {
+  if (preferred && ids.includes(preferred)) return preferred;
+  if (fallback && ids.includes(fallback)) return fallback;
+  return ids[0];
+}
+
 async function applyChange(change: Change, session?: ClientSession): Promise<Result> {
   if (change.action === "reset_round") {
+    const ids = await caseIds(session);
     const patch = {
       roundStatus: "waiting" as const,
       currentRound: 1,
@@ -55,20 +61,72 @@ async function applyChange(change: Change, session?: ClientSession): Promise<Res
     if (session) {
       const cfg = await GameConfig.findOne({ configKey: "global" }).session(session);
       const resetName = nextRoundLabel(cfg?.roundName, 1);
+      const caseId = ids.length ? resolveCommonCaseId(ids, cfg?.caseId) : "";
       await GameConfig.updateOne(
         { configKey: "global" },
-        { $set: { ...patch, roundName: resetName }, $inc: { lobbyRevision: 1 } },
+        { $set: { ...patch, roundName: resetName, caseId }, $inc: { lobbyRevision: 1 } },
         { session }
       );
       await Submission.deleteMany({}, { session });
     } else {
       const memory = getInMemoryStore();
+      const caseId = ids.length ? resolveCommonCaseId(ids, memory.config.caseId) : "";
       Object.assign(memory.config, patch, {
         roundName: nextRoundLabel(memory.config.roundName, 1),
+        caseId,
       });
       memory.submissions.clear();
     }
     return { success: true };
+  }
+
+  if (change.action === "select_case") {
+    const ids = await caseIds(session);
+    if (!ids.length) return { error: "Add at least one mystery case first." };
+    if (!change.caseId || !ids.includes(change.caseId)) {
+      return { error: "Select a valid case from the library." };
+    }
+
+    if (session) {
+      const cfg = await GameConfig.findOne({ configKey: "global" }).session(session);
+      if (!cfg) return { error: "Game configuration not found." };
+      const currentRound = Math.max(1, cfg.currentRound || 1);
+      const totalRounds = Math.max(1, cfg.totalRounds || 1);
+      const canSelect = cfg.roundStatus === "waiting" || (cfg.roundStatus === "ended" && currentRound < totalRounds);
+      if (!canSelect) {
+        return { error: "You can only change the common case before a round starts." };
+      }
+      await GameConfig.updateOne(
+        { configKey: "global" },
+        { $set: { caseId: change.caseId }, $inc: { lobbyRevision: 1 } },
+        { session }
+      );
+      if (cfg.roundStatus === "waiting") {
+        await Submission.updateMany(
+          { teamStatus: "waiting" },
+          { $set: { caseId: change.caseId, playedCaseIds: [change.caseId] } },
+          { session }
+        );
+      }
+    } else {
+      const cfg = getInMemoryStore().config;
+      const currentRound = Math.max(1, cfg.currentRound || 1);
+      const totalRounds = Math.max(1, cfg.totalRounds || 1);
+      const canSelect = cfg.roundStatus === "waiting" || (cfg.roundStatus === "ended" && currentRound < totalRounds);
+      if (!canSelect) {
+        return { error: "You can only change the common case before a round starts." };
+      }
+      cfg.caseId = change.caseId;
+      if (cfg.roundStatus === "waiting") {
+        getInMemoryStore().submissions.forEach(team => {
+          if (team.teamStatus === "waiting") {
+            team.caseId = change.caseId;
+            team.playedCaseIds = [change.caseId];
+          }
+        });
+      }
+    }
+    return { success: true, caseId: change.caseId };
   }
 
   if (change.action === "end_round") {
@@ -175,23 +233,14 @@ async function applyChange(change: Change, session?: ClientSession): Promise<Res
       if (currentRound >= totalRounds) return { error: "All rounds are already completed." };
 
       const nextRound = currentRound + 1;
+      const nextCaseId = resolveCommonCaseId(ids, change.caseId, cfg.caseId);
       const teams = await Submission.find({}).sort({ joinedAt: 1, _id: 1 }).session(session);
-      const rotationInput = teams.map((team: any) => {
-        const played = Array.isArray(team.playedCaseIds) ? [...team.playedCaseIds] : [];
-        if (team.caseId && !played.includes(team.caseId)) played.push(team.caseId);
-        // Include repeat occurrences cleanly so multi-cycle fairness works accurately
-        const historyCases = (team.roundHistory || []).map((h: RoundRecord) => h.caseId).filter(Boolean);
-        const allPlayed = historyCases.length ? [...historyCases, team.caseId].filter(Boolean) : played;
-        return { playedCaseIds: allPlayed, lastCaseId: team.caseId };
-      });
-      const assigned = assignNextRoundCases(ids, rotationInput, nextRound);
 
       if (teams.length) {
-        const bulk = teams.map((team: any, i: number) => {
+        const bulk = teams.map((team: any) => {
           const history: RoundRecord[] = [...(team.roundHistory || []), buildHistoryEntry(team, currentRound)];
           const played: string[] = Array.isArray(team.playedCaseIds) ? [...team.playedCaseIds] : [];
           if (team.caseId && !played.includes(team.caseId)) played.push(team.caseId);
-          const nextCaseId = assigned[i];
           if (nextCaseId && !played.includes(nextCaseId)) played.push(nextCaseId);
           const totals = computeCumulativeTotals(history);
 
@@ -224,6 +273,7 @@ async function applyChange(change: Change, session?: ClientSession): Promise<Res
         { configKey: "global" },
         {
           $set: {
+            caseId: nextCaseId,
             currentRound: nextRound,
             roundName: nextRoundLabel(cfg.roundName, nextRound),
             roundStatus: "active",
@@ -235,7 +285,7 @@ async function applyChange(change: Change, session?: ClientSession): Promise<Res
         },
         { session }
       );
-      return { success: true };
+      return { success: true, caseId: nextCaseId };
     } else {
       const memory = getInMemoryStore();
       const cfg = memory.config;
@@ -245,21 +295,15 @@ async function applyChange(change: Change, session?: ClientSession): Promise<Res
       if (currentRound >= totalRounds) return { error: "All rounds are already completed." };
 
       const nextRound = currentRound + 1;
+      const nextCaseId = resolveCommonCaseId(ids, change.caseId, cfg.caseId);
       const teams = Array.from(memory.submissions.values()).sort(
         (a, b) => new Date(a.joinedAt).getTime() - new Date(b.joinedAt).getTime()
       );
-      const rotationInput = teams.map(team => {
-        const historyCases = (team.roundHistory || []).map(h => h.caseId).filter(Boolean);
-        const allPlayed = historyCases.length ? [...historyCases, team.caseId].filter(Boolean) : [...(team.playedCaseIds || []), team.caseId].filter(Boolean);
-        return { playedCaseIds: allPlayed, lastCaseId: team.caseId };
-      });
-      const assigned = assignNextRoundCases(ids, rotationInput, nextRound);
 
-      teams.forEach((team, i) => {
+      teams.forEach(team => {
         const history: RoundRecord[] = [...(team.roundHistory || []), buildHistoryEntry(team, currentRound)];
         const played = Array.isArray(team.playedCaseIds) ? [...team.playedCaseIds] : [];
         if (team.caseId && !played.includes(team.caseId)) played.push(team.caseId);
-        const nextCaseId = assigned[i];
         if (nextCaseId && !played.includes(nextCaseId)) played.push(nextCaseId);
         const totals = computeCumulativeTotals(history);
 
@@ -280,6 +324,7 @@ async function applyChange(change: Change, session?: ClientSession): Promise<Res
       });
 
       Object.assign(cfg, {
+        caseId: nextCaseId,
         currentRound: nextRound,
         roundName: nextRoundLabel(cfg.roundName, nextRound),
         roundStatus: "active",
@@ -287,7 +332,7 @@ async function applyChange(change: Change, session?: ClientSession): Promise<Res
         releases: {},
         answerKeyRevealed: false,
       });
-      return { success: true };
+      return { success: true, caseId: nextCaseId };
     }
   }
 
@@ -313,28 +358,36 @@ async function applyChange(change: Change, session?: ClientSession): Promise<Res
 
   const ids = await caseIds(session);
   if (!ids.length) return { error: "Waiting for the host to add a mystery." };
-  if (change.action === "swap" && (index < 0 || !ids.includes(change.caseId)))
-    return { error: "Select a waiting team and an available case." };
 
-  const previous = teams.map(t => t.caseId);
-  if (change.action === "join") previous.push("");
-  const plan = rotateCases(ids, previous, change.action === "swap" ? { index, caseId: change.caseId } : undefined);
-  const updates = teams.flatMap((team, i) => {
-    if (team.caseId === plan[i]) return [];
-    if (!session) team.caseId = plan[i];
-    return [{ updateOne: { filter: { teamName: team.teamName, teamStatus: "waiting" }, update: { $set: { caseId: plan[i], playedCaseIds: [plan[i]] } } } }];
+  // All teams share one common case selected by the admin before the round starts.
+  const activeCaseId = resolveCommonCaseId(
+    ids,
+    change.action === "start" ? change.caseId : undefined,
+    config.caseId
+  );
+
+  if (config.caseId !== activeCaseId) {
+    if (session) await GameConfig.updateOne({ configKey: "global" }, { $set: { caseId: activeCaseId } }, { session });
+    else config.caseId = activeCaseId;
+  }
+
+  // Keep all waiting teams aligned to the common active case.
+  const updates = teams.flatMap(team => {
+    if (team.caseId === activeCaseId) return [];
+    if (!session) team.caseId = activeCaseId;
+    return [{ updateOne: { filter: { teamName: team.teamName, teamStatus: "waiting" }, update: { $set: { caseId: activeCaseId, playedCaseIds: [activeCaseId] } } } }];
   });
   if (session && updates.length) await Submission.bulkWrite(updates, { session });
 
   if (change.action === "join") {
     const now = new Date().toISOString();
     const team = {
-      teamName: change.teamName, caseId: plan[teams.length], squadBadge: change.squadBadge,
+      teamName: change.teamName, caseId: activeCaseId, squadBadge: change.squadBadge,
       teamToken: randomBytes(16).toString("hex"), assignedQuestionIndex: teams.length,
       teamStatus: "waiting" as const, isSubmitted: false, joinedAt: now, startTime: now,
       answers: {}, score: 0, timeTakenSeconds: 0,
       breakdown: { correctCount: 0, totalQuestions: 0, basePoints: 0, timeBonus: 0 },
-      playedCaseIds: [plan[teams.length]],
+      playedCaseIds: [activeCaseId],
       roundHistory: [] as RoundRecord[],
       cumulativeScore: 0,
       totalCorrectCount: 0,
@@ -343,11 +396,12 @@ async function applyChange(change: Change, session?: ClientSession): Promise<Res
     };
     if (session) await Submission.create([team], { session });
     else getInMemoryStore().submissions.set(team.teamName.toLowerCase(), team);
-    return { success: true, teamToken: team.teamToken, caseId: team.caseId };
+    return { success: true, teamToken: team.teamToken, caseId: activeCaseId };
   }
   if (change.action === "start") {
     const now = new Date().toISOString();
     const start = {
+      caseId: activeCaseId,
       currentRound: 1,
       roundStartedAt: now,
       roundStatus: "active" as const,
@@ -355,31 +409,28 @@ async function applyChange(change: Change, session?: ClientSession): Promise<Res
     };
     if (session) {
       await GameConfig.updateOne({ configKey: "global" }, { $set: start }, { session });
-      const waitingTeams = await Submission.find({ teamStatus: "waiting" }).session(session);
-      if (waitingTeams.length) {
-        const bulk = waitingTeams.map((t: any) => ({
-          updateOne: {
-            filter: { _id: t._id },
-            update: {
-              $set: {
-                teamStatus: "active" as const,
-                playedCaseIds: t.caseId ? [t.caseId] : [],
-                roundHistory: [],
-                cumulativeScore: 0,
-                totalCorrectCount: 0,
-                totalQuestionsCount: 0,
-                totalTimeTakenSeconds: 0,
-              },
-            },
+      await Submission.updateMany(
+        { teamStatus: "waiting" },
+        {
+          $set: {
+            caseId: activeCaseId,
+            teamStatus: "active" as const,
+            playedCaseIds: [activeCaseId],
+            roundHistory: [],
+            cumulativeScore: 0,
+            totalCorrectCount: 0,
+            totalQuestionsCount: 0,
+            totalTimeTakenSeconds: 0,
           },
-        }));
-        await Submission.bulkWrite(bulk, { session });
-      }
+        },
+        { session }
+      );
     } else {
       Object.assign(config, start);
       teams.forEach(t => {
+        t.caseId = activeCaseId;
         t.teamStatus = "active";
-        t.playedCaseIds = t.caseId ? [t.caseId] : [];
+        t.playedCaseIds = [activeCaseId];
         t.roundHistory = [];
         t.cumulativeScore = 0;
         t.totalCorrectCount = 0;
@@ -387,8 +438,9 @@ async function applyChange(change: Change, session?: ClientSession): Promise<Res
         t.totalTimeTakenSeconds = 0;
       });
     }
+    return { success: true, caseId: activeCaseId };
   }
-  return { success: true, caseId: change.action === "save" ? change.story.id : undefined };
+  return { success: true, caseId: change.action === "save" ? change.story.id : activeCaseId };
 }
 
 declare global {

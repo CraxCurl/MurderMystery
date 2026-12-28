@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { connectToDatabase, getInMemoryStore } from "@/lib/mongodb";
-import { currentConfig, hasCases } from "@/lib/cases";
+import { currentConfig, hasCases, loadCase, publicCase } from "@/lib/cases";
 import Submission from "@/models/Submission";
 
 export const dynamic = "force-dynamic";
@@ -38,12 +38,37 @@ export async function GET() {
     const submittedCount = rawTeams.filter(t => t.isSubmitted || t.teamStatus === "submitted" || t.teamStatus === "ended").length;
     const investigatingCount = rawTeams.filter(t => t.teamStatus === "active" && !t.isSubmitted).length;
 
-    // Never leak scores, rankings, cases, clues, or answers before the final round finishes.
+    // Never leak scores, rankings, hidden clues, or answers before the final round finishes.
     const teams = rawTeams.map(t => ({
       teamName: t.teamName,
       squadBadge: t.squadBadge || "search",
       status: t.isSubmitted || t.teamStatus === "submitted" ? "submitted" : t.teamStatus === "ended" ? "ended" : t.teamStatus || "waiting",
     }));
+
+    // During an active round, share ONLY revealed clues from the common active case.
+    let activeCaseTitle = "";
+    let revealedClues: Array<{
+      id: string;
+      title: string;
+      tag: string;
+      timestamp: string;
+      type: string;
+      content: string;
+      alt?: string;
+      imageOnly?: boolean;
+      releasedAt?: number;
+      imageUrl?: string;
+    }> = [];
+    if (roundStatus === "active" && cfg.caseId) {
+      try {
+        const story = await loadCase(cfg.caseId);
+        const pub = publicCase(story, cfg.releases);
+        activeCaseTitle = pub.title;
+        revealedClues = pub.evidence;
+      } catch {
+        // Ignore if active case cannot be loaded
+      }
+    }
 
     const leaderboard = isFinalRoundEnded
       ? sortLeaderboard(rawTeams).map(row => {
@@ -74,6 +99,7 @@ export async function GET() {
           answerKeyRevealed: Boolean(cfg.answerKeyRevealed),
           registrationOpen: roundStatus === "waiting" && currentRound === 1 && await hasCases(),
           isFinalRoundEnded,
+          activeCaseTitle,
           serverTime: new Date().toISOString(),
         },
         stats: {
@@ -83,6 +109,7 @@ export async function GET() {
           submittedCount,
         },
         teams,
+        revealedClues,
         leaderboard,
       },
       { headers: { "Cache-Control": "no-store" } }
@@ -91,4 +118,3 @@ export async function GET() {
     return NextResponse.json({ success: false, error: "Failed to load projector feed." }, { status: 500 });
   }
 }
-

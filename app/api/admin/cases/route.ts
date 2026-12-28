@@ -13,8 +13,13 @@ export async function GET(request: NextRequest) {
   if (!verifyAdminAuth(request)) return fail("Unauthorized", 401);
   try {
     const config = await currentConfig();
+    const cases = await caseList();
+    const activeCaseId = cases.some(c => c.id === config.caseId) ? config.caseId : (cases[0]?.id || "");
     return NextResponse.json({
-      success: true, cases: await caseList(), releases: config.releases || {},
+      success: true,
+      cases,
+      activeCaseId,
+      releases: config.releases || {},
       storage: (await connectToDatabase()).isConnected ? "MongoDB" : "Demo memory",
     }, { headers: { "Cache-Control": "private, no-store" } });
   } catch {
@@ -31,8 +36,19 @@ export async function POST(request: NextRequest) {
     const { isConnected } = await connectToDatabase();
     const filter = { configKey: "global" };
 
+    if (action === "select_case") {
+      const result = await updateLobby({ action: "select_case", caseId });
+      if ("error" in result) return fail(result.error, 409);
+      return NextResponse.json(result);
+    }
+
     if (action === "release") {
-      const story = await loadCase(caseId);
+      const cases = await caseList();
+      const activeCaseId = cases.some(c => c.id === config.caseId) ? config.caseId : (cases[0]?.id || "");
+      if (!activeCaseId || (caseId && caseId !== activeCaseId)) {
+        return fail("Only clues from the currently active case can be revealed or hidden.", 409);
+      }
+      const story = await loadCase(activeCaseId);
       const clues = story.evidence.filter(e => !clueId || e.id === clueId);
       if (!clues.length || typeof release !== "boolean") return fail("Choose a valid clue.");
       const key = "c_" + story.id;
@@ -48,7 +64,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: true });
     }
 
-    if (config.roundStatus !== "waiting") return fail("Reset the lobby before changing the story or assignments.", 409);
+    if (config.roundStatus !== "waiting") return fail("Reset the lobby before editing or adding cases.", 409);
     const saving = action === "upload" || action === "save";
     if (saving) {
       const error = validateCase(caseJson);
