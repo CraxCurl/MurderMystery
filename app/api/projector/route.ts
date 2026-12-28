@@ -5,18 +5,6 @@ import Submission from "@/models/Submission";
 
 export const dynamic = "force-dynamic";
 
-function sortLeaderboard(rows: any[]) {
-  return [...rows].sort((a: any, b: any) => {
-    const scoreA = typeof a.cumulativeScore === "number" ? a.cumulativeScore : (a.score || 0);
-    const scoreB = typeof b.cumulativeScore === "number" ? b.cumulativeScore : (b.score || 0);
-    if (scoreB !== scoreA) return scoreB - scoreA;
-    const timeA = typeof a.totalTimeTakenSeconds === "number" ? a.totalTimeTakenSeconds : (a.timeTakenSeconds || 0);
-    const timeB = typeof b.totalTimeTakenSeconds === "number" ? b.totalTimeTakenSeconds : (b.timeTakenSeconds || 0);
-    if (timeA !== timeB) return timeA - timeB;
-    return new Date(a.joinedAt || 0).getTime() - new Date(b.joinedAt || 0).getTime();
-  });
-}
-
 export async function GET() {
   try {
     const cfg = await currentConfig();
@@ -28,7 +16,7 @@ export async function GET() {
     const { isConnected } = await connectToDatabase();
     const rawTeams: any[] = isConnected
       ? await Submission.find({})
-          .select("teamName squadBadge isSubmitted teamStatus score breakdown timeTakenSeconds cumulativeScore totalCorrectCount totalQuestionsCount totalTimeTakenSeconds roundHistory joinedAt")
+          .select("teamName squadBadge isSubmitted teamStatus joinedAt")
           .sort({ joinedAt: 1 })
           .lean()
       : Array.from(getInMemoryStore().submissions.values());
@@ -38,7 +26,7 @@ export async function GET() {
     const submittedCount = rawTeams.filter(t => t.isSubmitted || t.teamStatus === "submitted" || t.teamStatus === "ended").length;
     const investigatingCount = rawTeams.filter(t => t.teamStatus === "active" && !t.isSubmitted).length;
 
-    // Never leak scores, rankings, hidden clues, or answers before the final round finishes.
+    // This public display shows participation only, including after the event.
     const teams = rawTeams.map(t => ({
       teamName: t.teamName,
       squadBadge: t.squadBadge || "search",
@@ -70,21 +58,6 @@ export async function GET() {
       }
     }
 
-    const leaderboard = isFinalRoundEnded
-      ? sortLeaderboard(rawTeams).map(row => {
-          const history = Array.isArray(row.roundHistory) ? row.roundHistory : [];
-          return {
-            teamName: row.teamName,
-            squadBadge: row.squadBadge || "search",
-            cumulativeScore: typeof row.cumulativeScore === "number" ? row.cumulativeScore : (row.score || 0),
-            totalCorrectCount: typeof row.totalCorrectCount === "number" ? row.totalCorrectCount : (row.breakdown?.correctCount || 0),
-            totalQuestionsCount: typeof row.totalQuestionsCount === "number" ? row.totalQuestionsCount : (row.breakdown?.totalQuestions || 0),
-            totalTimeTakenSeconds: typeof row.totalTimeTakenSeconds === "number" ? row.totalTimeTakenSeconds : (row.timeTakenSeconds || 0),
-            roundsPlayed: history.length + (row.isSubmitted || row.teamStatus === "ended" ? 1 : 0),
-          };
-        })
-      : [];
-
     return NextResponse.json(
       {
         success: true,
@@ -110,7 +83,7 @@ export async function GET() {
         },
         teams,
         revealedClues,
-        leaderboard,
+        leaderboard: [],
       },
       { headers: { "Cache-Control": "no-store" } }
     );

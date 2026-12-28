@@ -501,8 +501,8 @@ export default function AdminPage() {
                 <div className="space-y-2">
                   <p className="border-2 border-black bg-[#f5f5f5] p-3 text-center text-xs font-bold uppercase text-[#6b7280]">
                     {totalRounds > 1
-                      ? `All ${totalRounds} rounds completed — cumulative leaderboard & answers are now revealed.`
-                      : "Round ended — final leaderboard & answers are now visible to squads."}
+                      ? `All ${totalRounds} rounds completed — solutions released. Scores remain admin-only.`
+                      : "Round ended — solutions released. Scores remain admin-only."}
                   </p>
                   <button
                     onClick={() => setIsWipeModalOpen(true)}
@@ -957,7 +957,7 @@ export default function AdminPage() {
             </h3>
             <p className="text-xs text-black mb-6 leading-relaxed">
               {isFinalRound
-                ? "This closes the final round for ALL active teams and reveals the cumulative leaderboard and correct answers."
+                ? "This closes the final round for ALL active teams and reveals the official solutions. Scores remain admin-only."
                 : `This closes Round ${currentRound} for ALL active teams. Teams remain registered with their scores saved. Answers and rankings stay hidden until Round ${totalRounds} finishes.`}
             </p>
             <div className="flex gap-3">
@@ -971,7 +971,7 @@ export default function AdminPage() {
                 onClick={() => {
                   sendConfigAction(
                     { action: "end_round" },
-                    isFinalRound ? "Final round ended. Results revealed." : `Round ${currentRound} ended.`
+                    isFinalRound ? "Final round ended. Solutions released." : `Round ${currentRound} ended.`
                   );
                   setIsEndAllModalOpen(false);
                 }}

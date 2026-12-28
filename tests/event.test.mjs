@@ -6,6 +6,11 @@ import * as mystery from "../lib/mystery.ts";
 import * as rotation from "../lib/rotation.ts";
 import { load } from "./offline-loader.mjs";
 
+function assertPrivateScores(data) {
+  assert.doesNotMatch(JSON.stringify(data), /"(score|cumulativeScore|breakdown|correctCount|totalCorrectCount|timeBonus|basePoints|roundHistory|timeTakenSeconds|totalTimeTakenSeconds|rank)":/);
+  if (data.leaderboard) assert.deepEqual(data.leaderboard, []);
+}
+
 test("score uses the server clock and enforces the submission window", () => {
   const story = { questions: [{ id: "q", options: ["A", "B"] }], answerKey: { q: "B" } };
   const grade = (seconds, answers = { q: "B" }) => mystery.gradeSubmission(story, answers, new Date(0), 1, seconds * 1000);
@@ -34,7 +39,7 @@ test("six teams share one common mystery and receive revealed clues simultaneous
   async function dispatch(path, { method, headers, body }) {
     const route = path.split("?")[0];
     if (!routes.has(route))
-      routes.set(route, load("app/api/" + route + "/route.ts", imports, { URL }));
+      routes.set(route, load("app/api/" + route + "/route.ts", imports, { URL, process: { env: { ADMIN_PASSWORD: "fixture" } } }));
     return routes.get(route)[method](new Request("https://offline.invalid/api/" + path, { headers, method, body }));
   }
   async function request(path, body, headers = host, status = 200) {
@@ -112,14 +117,17 @@ test("six teams share one common mystery and receive revealed clues simultaneous
   await submit(0, { q: "invalid" }, 400);
   const attempts = await Promise.all([0, 1].map(() => dispatch(sub, { headers: first, method: "POST", body: JSON.stringify({ action: "submit", teamName: "One", answers: { q: "B" }, timeTakenSeconds: -1234 }) })));
   assert.deepEqual(attempts.map(r => r.status).sort(), [200, 409]);
-  const winner = (await roster())[0].submission;
+  assertPrivateScores(await attempts.find(r => r.ok).json());
+  assertPrivateScores((await roster())[0]);
+  const winner = (await request("admin/submissions")).submissions[0];
   assert(winner.timeTakenSeconds >= 0 && winner.score <= 1000 && winner.score >= 750);
   await request("admin/submissions", { action: "force_submit", teamName: "Two" });
   await submit(1, { q: "B" }, 409);
   await submit(2, { q: "A" });
   await request(cfg, { action: "end_round" });
   await submit(3, { q: "B" }, 409);
-  assert.equal((await roster())[0].leaderboard.length, 6);
+  assertPrivateScores((await roster())[0]);
+  assert.equal((await request("admin/submissions")).submissions.length, 6);
   await request(cfg, { action: "reset_round" });
   assert.equal((await request(sub, { action: "join", teamName: "Fresh" }, {})).caseId, "c");
 });
@@ -144,7 +152,7 @@ test("multi-round event uses one admin-selected case per round, syncs projector 
   async function dispatch(path, { method, headers, body }) {
     const route = path.split("?")[0];
     if (!routes.has(route))
-      routes.set(route, load("app/api/" + route + "/route.ts", imports, { URL }));
+      routes.set(route, load("app/api/" + route + "/route.ts", imports, { URL, process: { env: { ADMIN_PASSWORD: "fixture" } } }));
     return routes.get(route)[method](new Request("https://offline.invalid/api/" + path, { headers, method, body }));
   }
   async function request(path, body, headers = host, status = 200) {
@@ -248,10 +256,11 @@ test("multi-round event uses one admin-selected case per round, syncs projector 
 
     if (r < 3) {
       const between = await request(sub, null, teams[0].headers);
+      assertPrivateScores(between);
       assert.equal(between.isFinalRoundEnded, false);
       assert.equal(between.answerKey, undefined);
       assert.equal(between.leaderboard.length, 0);
-      await request(sub + "?leaderboard=true", null, {}, 409);
+      await request(sub + "?leaderboard=true", null, {}, 403);
       await request(sub, { action: "join", teamName: "Late" }, {}, 409);
       const projBetween = await request("projector", null, {});
       assert.equal(projBetween.config.isFinalRoundEnded, false);
@@ -260,21 +269,27 @@ test("multi-round event uses one admin-selected case per round, syncs projector 
     }
   }
 
-  // After final round: cumulative leaderboard, answer keys, and all 3 round reviews revealed
+  // Only hosts get standings. Teams still receive the final case solutions.
   const finalAlpha = await request(sub, null, teams[0].headers);
   assert.equal(finalAlpha.isFinalRoundEnded, true);
   assert.ok(finalAlpha.answerKey);
   assert.equal(finalAlpha.roundReviews.length, 3);
   assert.deepEqual(finalAlpha.roundReviews.map(r => r.caseId), ["c1", "c2", "c3"]);
-  assert.equal(finalAlpha.submission.totalCorrectCount, 3);
-  assert.equal(finalAlpha.leaderboard.length, 3);
-  assert.equal(finalAlpha.leaderboard[2].teamName, "Gamma");
-  assert.equal(finalAlpha.leaderboard[2].totalCorrectCount, 0);
+  assertPrivateScores(finalAlpha);
+  assert.equal(finalAlpha.roundReviews[0].answerKey.q, "B");
+  assertPrivateScores(await request(sub, { action: "join", teamName: "Alpha" }, teams[0].headers));
+  await request(sub + "?leaderboard=true", null, {}, 403);
+  await request("admin/submissions", null, teams[0].headers, 401);
+  const standings = (await request("admin/submissions")).submissions;
+  assert.equal(standings.length, 3);
+  assert.equal(standings[0].totalCorrectCount, 3);
+  assert.ok(standings[0].cumulativeScore >= 2250);
+  assert.equal(standings[2].teamName, "Gamma");
+  assert.equal(standings[2].totalCorrectCount, 0);
 
   const projFinal = await request("projector", null, {});
   assert.equal(projFinal.config.isFinalRoundEnded, true);
-  assert.equal(projFinal.leaderboard.length, 3);
-  assert.equal(projFinal.leaderboard[2].teamName, "Gamma");
+  assertPrivateScores(projFinal);
 
   // Resetting the event clears teams while preserving all saved mysteries & clue images
   await request(cfg, { action: "reset_round" });
